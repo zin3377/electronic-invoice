@@ -19,7 +19,9 @@ export const EVENT_TYPE = {
   arrive: { label: '현장 도착', cls: 'arrive' },
 };
 
-const adapter = createAdapter();
+const remoteAdapter = createAdapter();
+let adapter = remoteAdapter;
+let fallback = false; // 서버에 닿지 못해 기기 저장으로 동작 중인가
 const listeners = new Set();
 let state = null;
 let ready = false;
@@ -42,6 +44,7 @@ function saveLocalProfile() {
 export const store = {
   get ready() { return ready; },
   get adapter() { return adapter; },
+  get fallback() { return fallback; },
   get state() { return state; },
   subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   notify() { listeners.forEach((fn) => fn(state)); },
@@ -54,22 +57,50 @@ function emitError(message) {
 export async function initStore() {
   if (ready) return state;
   let loaded = null;
-  try {
-    loaded = await adapter.load();
-  } catch (err) {
-    console.warn('[store] 원격 저장소 연결 실패, 로컬로 계속합니다', err);
-    loaded = null;
+  if (adapter.isRemote) {
+    try {
+      loaded = await adapter.load();
+    } catch (err) {
+      console.warn('[store] 서버에 연결하지 못했습니다 — 이 기기 저장으로 계속합니다', err);
+      fallback = true;
+      adapter = new LocalAdapter();
+      adapter.label = '이 기기 저장 (서버 연결 안 됨)';
+      loaded = await adapter.load().catch(() => null);
+    }
+  } else {
+    loaded = await adapter.load().catch(() => null);
   }
   const restored = normalize(loaded);
-  state = restored || (adapter.isRemote ? emptyState() : seedState());
-  if (adapter.isRemote) {
+  state = restored || (remoteAdapter.isRemote ? emptyState() : seedState());
+  if (remoteAdapter.isRemote) {
     const localProfile = readLocalProfile();
     if (localProfile) state.profile = { ...state.profile, ...localProfile };
   }
   ready = true;
   // 서버에 아무것도 없을 때만 첫 저장 (새 기기에서 빈 상태를 덮어쓰지 않도록)
   if (!restored || !adapter.isRemote) await persistNow();
+  if (fallback) dispatchMode();
   return state;
+}
+
+function dispatchMode() {
+  window.dispatchEvent(new CustomEvent('store-mode', { detail: { remote: adapter.isRemote, fallback } }));
+}
+
+/** 연결이 돌아오면 서버 모드로 복귀 — 이 기기에서 만든 기록은 서버가 병합해 받는다 */
+async function tryReconnect() {
+  if (!fallback || !ready || dirty) return;
+  try {
+    await remoteAdapter.load();
+  } catch (err) {
+    return;
+  }
+  adapter = remoteAdapter;
+  fallback = false;
+  dispatchMode();
+  await persistNow();
+  await adoptExternalState();
+  store.notify();
 }
 
 function emptyState() {
@@ -266,10 +297,11 @@ window.addEventListener('storage', (e) => {
 });
 
 window.addEventListener('pagehide', () => { if (ready && dirty) persistNow(); });
+window.addEventListener('online', () => { tryReconnect(); });
 document.addEventListener('visibilitychange', () => {
   if (!ready) return;
   if (document.visibilityState === 'hidden') { if (dirty) persistNow(); }
-  else adoptExternalState();
+  else { adoptExternalState(); tryReconnect(); }
 });
 
 /* ---------------- 조회 ---------------- */

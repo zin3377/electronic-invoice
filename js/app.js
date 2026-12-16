@@ -45,6 +45,7 @@ function shellHTML() {
         </div>
         <div class="topbar-company" id="topCompany"></div>
       </header>
+      <div class="net-strip" id="netStrip">서버에 연결하지 못했습니다 · 이 기기에만 저장 중</div>
       <main id="view" class="view"></main>
       <nav class="tabbar">${TABS.map(tabButton).join('')}</nav>
     </div>
@@ -106,8 +107,17 @@ async function render() {
   lastScroll = 0;
 }
 
+function syncNetStrip() {
+  document.documentElement.classList.toggle('is-offline', !!store.fallback);
+}
+
 function bootShell() {
   $('#app').innerHTML = shellHTML();
+  syncNetStrip();
+  window.addEventListener('store-mode', (e) => {
+    syncNetStrip();
+    if (e.detail && e.detail.remote) toast('서버에 다시 연결되었습니다. 이 기기 기록을 서버에 합쳤습니다.', 'ok');
+  });
   window.addEventListener('hashchange', () => {
     lastScroll = 1;
     render();

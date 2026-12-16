@@ -1,59 +1,79 @@
-# Cloudflare Workers + D1 + R2 백엔드 (초안)
+# 전자송장 · 인수증 백엔드 (Cloudflare 무료 서버 · D1)
 
-다른 기기·다른 사람과 같은 현장 송장을 실시간으로 공유하려면 이 백엔드를 붙입니다.
-**지금 배포된 GitHub Pages 앱은 로컬(localStorage) 모드로도 모든 기능이 동작**하고, 아래 절차를 마치면 `js/config.js` 두 줄만 바꿔 클라우드 모드로 전환됩니다.
+GitHub Pages 앱(`https://zin3377.github.io/electronic-invoice/`)이 이 서버에 송장·현장·위치·서명을 저장합니다.
+**무료 플랜 기준: Workers 런타임(Pages Functions/고급 모드) + D1 저장소. R2(유료 결제수단 필요)는 쓰지 않습니다.**
 
-## 1. 준비물
-- Cloudflare 계정(무료 플랜 가능)
-- Node.js + `wrangler` (`npm i -g wrangler` 또는 `npx wrangler`)
+- API 주소: `https://electronic-invoice-api.pages.dev`
+- D1 데이터베이스: `electronic-invoice` (region WNAM) — `app_state`(상태 1행) + `media`(사진·서명)
+- 앱 연결: `js/config.js` 의 `API_MODE='remote'`, `API_BASE_URL`, `API_TOKEN`
 
-## 2. 배포 절차
+## 1. 이 계정에서의 배포 방법
+
+이 계정의 Cloudflare API 토큰에는 **Workers 직접 배포 권한이 없고 Pages 권한만** 있습니다.
+그래서 같은 Workers 런타임을 **Pages 고급 모드(`pages/_worker.js`)** 로 올렸습니다. (기능·과금 동일, 무료)
+
 ```bash
 cd worker
-wrangler login
+export CLOUDFLARE_API_TOKEN=<토큰> CLOUDFLARE_ACCOUNT_ID=<계정ID>
 
-# 1) D1 데이터베이스
-wrangler d1 create electronic-invoice
-#   → 출력된 database_id 를 wrangler.toml 에 붙여넣기
+# 1) D1 생성 (최초 1회) → 나온 database_id 를 wrangler.toml 에 넣기
+npx wrangler d1 create electronic-invoice
 
 # 2) 스키마 적용
-wrangler d1 execute electronic-invoice --file=schema.sql --remote
+npx wrangler d1 execute electronic-invoice --remote --file=schema.sql
 
-# 3) R2 버킷 (사진·서명)
-wrangler r2 bucket create electronic-invoice-photos
-
-# 4) 관리자 토큰 (송장 등록·전체 상태 API 보호)
-wrangler secret put ADMIN_TOKEN        # 길고 무작위한 값
-
-# 5) 배포
-wrangler deploy
+# 3) 배포 (Pages 프로젝트: electronic-invoice-api)
+npx wrangler pages deploy pages --project-name electronic-invoice-api --branch main --commit-dirty=true
 ```
-배포되면 `https://electronic-invoice-api.<계정>.workers.dev` 주소가 나옵니다.
 
-## 3. 앱 연결
-`js/config.js`:
-```js
-export const API_MODE = 'remote';                       // local → remote
-export const API_BASE_URL = 'https://electronic-invoice-api.<계정>.workers.dev';
-```
-그다음 GitHub Pages에 다시 올리면(`git push`) 앱이 서버 상태를 읽고 씁니다.
+환경 변수(프로젝트 설정에 있음, `wrangler.toml` 아님):
+| 이름 | 값 |
+|---|---|
+| `ADMIN_TOKEN` | 앱 공용 키 (`js/config.js` 의 `API_TOKEN` 과 같은 값) |
+| `ALLOWED_ORIGIN` | `https://zin3377.github.io` |
+| `DB` (D1 바인딩) | `electronic-invoice` 데이터베이스 |
 
-## 4. API 계약
+> Workers 직접 배포(`wrangler deploy`)로 옮기려면 `worker/index.js` 를 `main` 으로 쓰고
+> D1 바인딩·`ADMIN_TOKEN` 시크릿을 같은 값으로 넣으면 됩니다. 코드는 그대로 동작합니다.
+
+## 2. 저장 구조
+
+| 위치 | 내용 |
+|---|---|
+| `app_state` (id=`default`, 1행) | 앱 상태 JSON — 회사·내정보·현장·송장·이벤트·삭제표시. **사진·서명 본문은 넣지 않음** |
+| `media` (1건=1행) | 압축된 사진/서명 base64. `id` = 내용 SHA-256(앞 40자) → 같은 사진은 한 번만 저장 |
+
+- D1 은 한 행이 1MB 를 넘을 수 없어서 사진·서명을 `media` 로 분리했습니다. 상태 행은 송장 1,000건 기준 1MB 이내입니다.
+- 사진은 앱에서 1440px·JPEG 0.75 로 압축(약 240KB)해 올라갑니다.
+- 앱은 상태를 저장할 때 사진을 `POST /api/media` 로 먼저 올리고 상태에는 `photo.mediaId` / `signatureMediaId` 만 담습니다.
+
+## 3. API 계약
+
 | 메서드 | 경로 | 인증 | 설명 |
 |---|---|---|---|
-| GET | `/api/invoice/:id?code=SIGN-XXXX` | 사인 코드 | 사인 화면용 단건 조회 (공개) |
-| POST | `/api/sign/:id` | 사인 코드 | 도착지 서명 저장 → 상태 `done` (공개) |
-| POST | `/api/sites/join` | 없음 | `{code, member}` 현장 참여 코드로 합류 |
-| GET | `/api/sites/:code/invoices` | `x-site-code` | 현장 송장 목록 (참여자) |
-| POST | `/api/location/:invoiceId` | 관리자 | 기사 상차/도착 위치 기록 |
-| GET/PUT | `/api/state` | 관리자 | 전체 상태 로드/저장(로컬→클라우드 이관) |
-| POST | `/api/photo` | 관리자 | dataURL → R2 저장, `/api/photo/:key` 로 조회 |
+| GET | `/api/health` | 없음 | 상태 확인 |
+| GET | `/api/state` | 앱 키 | 전체 상태 (사진·서명은 `/api/media/<id>` URL) |
+| PUT | `/api/state` | 앱 키 | 전체 상태 저장 — **서버가 기존 상태와 병합**(다른 기기 기록을 지우지 않음) |
+| POST | `/api/media` | 앱 키 | `{dataUrl, kind}` → `{id}` |
+| GET | `/api/media/:id` | 없음 | 사진·서명 본문 (immutable 캐시) |
+| GET | `/api/invoice/:id?code=SIGN-XXXX` | 사인 코드 | 사인 화면용 단건 조회 |
+| POST | `/api/sign/:id` | 사인 코드 | 도착지 서명 제출 → 상태 `done` (다른 기기 상태를 건드리지 않음) |
+| POST | `/api/sites/join` | 현장 코드 | `{code, member}` → `{site, invoices}` |
+| POST | `/api/location/:invoiceId` | 앱 키 | 기사 상차/도착 위치 1건 기록 |
 
-관리자 인증은 `Authorization: Bearer $ADMIN_TOKEN`, 참여자 조회는 현장 코드(`x-site-code`)를 사용합니다.
+- 인증은 `Authorization: Bearer <ADMIN_TOKEN>`, CORS 는 `https://zin3377.github.io` 만 허용.
+- 상태 병합 규칙: 항목별 `updatedAt`(이벤트는 `at`)이 더 최신인 쪽을 남기고, 삭제는 `tombstones`(`{kind,id,at}`)로 기록해 되살아나지 않게 합니다. 60일 지난 표시는 자동 정리.
 
-## 5. 보안·운영 주의 (프로덕션 전 필수)
-- 현장 코드는 **범위 토큰**일 뿐입니다. 실제 서비스 전에는 현장별 참여 토큰(랜덤 32자) 발급 + 만료로 바꾸세요.
-- `ALLOWED_ORIGIN` 을 실제 Pages 주소로 제한(현재 기본값 `https://zin3377.github.io`).
-- 서명 제출·사진 업로드에 rate limit(Workers Rate Limiting) 적용.
-- 사진은 R2 수명주기 규칙으로 90일 후 삭제(정산 보관 기간에 맞춰 조정).
-- 서명 원본은 법적 분쟁 대비 **R2에 불변 보관** + 해시(SHA-256) 기록을 권장합니다.
+## 4. 보안·운영 메모
+
+- `API_TOKEN` 은 공개 저장소의 `js/config.js` 에 들어 있어, **앱 주소를 아는 사람은 송장 목록을 읽을 수 있습니다**. 사인 링크(`?sign=`&`code=`)는 해당 송장 1건만 내려갑니다.
+  - 더 강한 보호가 필요하면 ①작업 공간 암호(6자리, 기기별 1회 입력) 또는 ②Cloudflare Access 를 붙이세요.
+- 현장 코드(`SITE-XXXX`)는 참여 범위 토큰입니다. 외부에 노출되면 그 현장 송장을 볼 수 있으니 필요 시 재발급 UI 를 추가하세요.
+- 서명·사진은 D1 에 보관됩니다(무료 5GB). 정산 보관 기간이 지난 송장은 앱의 JSON 백업 후 정리하세요.
+
+## 5. 자체 점검
+
+```bash
+cd worker
+TOKEN=<앱 키> node test-api.mjs        # 상태·미디어·서명·참여·병합·CORS 19개 항목
+```
