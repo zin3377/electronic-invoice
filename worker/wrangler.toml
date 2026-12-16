@@ -1,0 +1,18 @@
+name = "electronic-invoice-api"
+main = "index.js"
+compatibility_date = "2026-01-01"
+
+# wrangler d1 create electronic-invoice  → database_id 붙여넣기
+[[d1_databases]]
+binding = "DB"
+database_name = "electronic-invoice"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# wrangler r2 bucket create electronic-invoice-photos
+[[r2_buckets]]
+binding = "PHOTOS"
+bucket_name = "electronic-invoice-photos"
+
+[vars]
+ALLOWED_ORIGIN = "https://zin3377.github.io"
+# ADMIN_TOKEN 은 시크릿으로: wrangler secret put ADMIN_TOKEN

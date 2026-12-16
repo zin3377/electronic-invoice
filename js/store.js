@@ -1,0 +1,520 @@
+/* 데이터 계층 — 상태·시드·변경·저장 (localStorage 어댑터) */
+import { createAdapter } from './api.js';
+import { uid } from './utils.js';
+
+export const STATUS = {
+  sent: { label: '발송', cls: 'sent', order: 1 },
+  moving: { label: '배송중', cls: 'moving', order: 2 },
+  waiting: { label: '사인대기', cls: 'waiting', order: 3 },
+  done: { label: '인수완료', cls: 'done', order: 4 },
+};
+export const STATUS_KEYS = ['sent', 'moving', 'waiting', 'done'];
+export const ROLE = {
+  origin: { label: '출발지', cls: 'origin' },
+  driver: { label: '운송기사', cls: 'driver' },
+  dest: { label: '도착지', cls: 'dest' },
+};
+export const EVENT_TYPE = {
+  start: { label: '상차 출발', cls: 'start' },
+  arrive: { label: '현장 도착', cls: 'arrive' },
+};
+
+const adapter = createAdapter();
+const listeners = new Set();
+let state = null;
+let ready = false;
+let saveTimer = null;
+
+export const store = {
+  get ready() { return ready; },
+  get adapter() { return adapter; },
+  get state() { return state; },
+  subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  notify() { listeners.forEach((fn) => fn(state)); },
+};
+
+function emitError(message) {
+  window.dispatchEvent(new CustomEvent('store-error', { detail: { message } }));
+}
+
+export async function initStore() {
+  if (ready) return state;
+  let loaded = null;
+  try {
+    loaded = await adapter.load();
+  } catch (err) {
+    console.warn('[store] 원격 저장소 연결 실패, 로컬로 계속합니다', err);
+    loaded = null;
+  }
+  state = normalize(loaded) || seedState();
+  ready = true;
+  await persistNow();
+  return state;
+}
+
+function normalize(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.invoices)) return null;
+  const sites = Array.isArray(raw.sites) ? raw.sites : [];
+  sites.forEach((site) => {
+    if (!site.code) site.code = newSiteCode();
+    if (!Array.isArray(site.members)) site.members = [];
+  });
+  return {
+    version: 1,
+    company: { name: '', manager: '', phone: '', address: '', ...(raw.company || {}) },
+    profile: { name: '', phone: '', email: '', role: 'all', joinedSites: [], ...(raw.profile || {}) },
+    invoices: raw.invoices,
+    sites,
+    drivers: Array.isArray(raw.drivers) ? raw.drivers : [],
+    clients: Array.isArray(raw.clients) ? raw.clients : [],
+    events: Array.isArray(raw.events) ? raw.events : [],
+    meta: { demo: !!raw.meta?.demo, createdAt: raw.meta?.createdAt || new Date().toISOString() },
+  };
+}
+
+/* ---------------- 시드 (데모 데이터) ---------------- */
+function demoSignature() {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 120"><path d="M26 88 C48 26 66 22 72 62 C76 88 88 92 98 66 C108 40 118 34 122 62 C126 90 140 88 150 60 C158 38 172 40 176 66 C180 92 196 84 204 58 C212 34 226 38 228 64 C230 86 246 82 256 62" fill="none" stroke="#111827" stroke-width="4" stroke-linecap="round"/><path d="M64 98 H268" stroke="#111827" stroke-width="2.4" stroke-linecap="round" opacity=".55"/></svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
+function seedState() {
+  const now = new Date();
+  const iso = (h, m = 0, dayOffset = 0) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() + dayOffset);
+    d.setHours(h, m, 0, 0);
+    return d.toISOString();
+  };
+  const siteA = 'site_demo_a';
+  const siteB = 'site_demo_b';
+  return {
+    version: 1,
+    company: { name: '한빛건재', manager: '김한빛', phone: '010-1234-5678', address: '광주광역시 광산구 하남산단로 12' },
+    profile: { name: '김한빛', phone: '010-1234-5678', email: 'manager@hanbit.co.kr', role: 'all', joinedSites: [siteA, siteB] },
+    sites: [
+      {
+        id: siteA, code: 'SITE-A1B2', name: '광주 첨단 A동 신축현장', address: '광주광역시 광산구 첨단중앙로 123',
+        memo: '3층 자재 반입 · 오전 9시 이후 하차', createdAt: iso(8, 0, -6),
+        members: [
+          { id: 'mem_a1', role: 'origin', name: '한빛건재 자재창고', phone: '062-123-4567', vehicle: '' },
+          { id: 'mem_a2', role: 'driver', name: '김철수', phone: '010-1234-5678', vehicle: '82가 1234' },
+          { id: 'mem_a3', role: 'driver', name: '박영수', phone: '010-9876-5432', vehicle: '12나 3456' },
+          { id: 'mem_a4', role: 'dest', name: '이소장', phone: '010-2222-3333', vehicle: '', email: 'lee@cheomdan.co.kr' },
+        ],
+      },
+      {
+        id: siteB, code: 'SITE-C3D4', name: '수완동 근린생활시설', address: '광주광역시 광산구 수완로 45',
+        memo: '지하 주차장 진입 높이 2.4m', createdAt: iso(9, 20, -9),
+        members: [
+          { id: 'mem_b1', role: 'origin', name: '한빛건재 자재창고', phone: '062-123-4567', vehicle: '' },
+          { id: 'mem_b2', role: 'driver', name: '김철수', phone: '010-1234-5678', vehicle: '82가 1234' },
+          { id: 'mem_b3', role: 'dest', name: '최과장', phone: '010-4444-5555', vehicle: '', email: 'choi@daesung.co.kr' },
+        ],
+      },
+    ],
+    drivers: [
+      { id: 'drv_1', name: '김철수', phone: '010-1234-5678', vehicle: '82가 1234' },
+      { id: 'drv_2', name: '박영수', phone: '010-9876-5432', vehicle: '12나 3456' },
+    ],
+    clients: [
+      { id: 'cli_1', name: '첨단건설 · 이소장', phone: '010-2222-3333', email: 'lee@cheomdan.co.kr' },
+      { id: 'cli_2', name: '대성산업 · 최과장', phone: '010-4444-5555', email: 'choi@daesung.co.kr' },
+    ],
+    invoices: [
+      {
+        id: 'inv_demo_001', no: 'SJ-001', status: 'sent',
+        createdAt: iso(8, 10), updatedAt: iso(8, 10), sentAt: iso(8, 12),
+        siteId: siteA, siteName: '광주 첨단 A동 신축현장', siteAddress: '광주광역시 광산구 첨단중앙로 123',
+        sender: { company: '한빛건재', manager: '김한빛', phone: '010-1234-5678' },
+        recipient: { name: '이소장', phone: '010-2222-3333', email: 'lee@cheomdan.co.kr' },
+        driver: { name: '김철수', phone: '010-1234-5678', vehicle: '82가 1234' },
+        items: [
+          { name: '각재(다포) 30×30', qty: 200, unitPrice: 1500 },
+          { name: '못 75mm', qty: 20, unitPrice: 8000 },
+        ],
+        total: 460000,
+        memo: '오전 중 하차 요청',
+        photo: null, signCode: 'SIGN-7K2M',
+        signature: null, signerName: '', signMemo: '', signedAt: null,
+      },
+      {
+        id: 'inv_demo_002', no: 'SJ-002', status: 'waiting',
+        createdAt: iso(9, 5), updatedAt: iso(10, 40), sentAt: iso(9, 6), movingAt: iso(9, 40), waitingAt: iso(10, 40),
+        siteId: siteA, siteName: '광주 첨단 A동 신축현장', siteAddress: '광주광역시 광산구 첨단중앙로 123',
+        sender: { company: '한빛건재', manager: '김한빛', phone: '010-1234-5678' },
+        recipient: { name: '이소장', phone: '010-2222-3333', email: 'lee@cheomdan.co.kr' },
+        driver: { name: '박영수', phone: '010-9876-5432', vehicle: '12나 3456' },
+        items: [{ name: '합판 12T 1,220×2,440', qty: 40, unitPrice: 18000 }],
+        total: 720000,
+        memo: '',
+        photo: null, signCode: 'SIGN-4Q8D',
+        signature: null, signerName: '', signMemo: '', signedAt: null,
+      },
+      {
+        id: 'inv_demo_003', no: 'SJ-003', status: 'done',
+        createdAt: iso(8, 30, -1), updatedAt: iso(11, 20, -1), sentAt: iso(8, 31, -1), movingAt: iso(9, 5, -1), waitingAt: iso(10, 55, -1),
+        signedAt: iso(11, 2, -1),
+        siteId: siteB, siteName: '수완동 근린생활시설', siteAddress: '광주광역시 광산구 수완로 45',
+        sender: { company: '한빛건재', manager: '김한빛', phone: '010-1234-5678' },
+        recipient: { name: '최과장', phone: '010-4444-5555', email: 'choi@daesung.co.kr' },
+        driver: { name: '김철수', phone: '010-1234-5678', vehicle: '82가 1234' },
+        items: [{ name: '구조목 90×90', qty: 100, unitPrice: 3200 }],
+        total: 320000,
+        memo: '',
+        photo: null, signCode: 'SIGN-9XZP',
+        signature: demoSignature(), signerName: '최과장', signMemo: '자재 이상 없음', signedAt: iso(11, 2, -1),
+      },
+    ],
+    events: [
+      { id: 'ev_demo_1', invoiceId: 'inv_demo_003', invoiceNo: 'SJ-003', type: 'start', at: iso(9, 5, -1), label: '광주광역시 광산구 하남동', lat: 35.23, lng: 126.79, accuracy: 45 },
+      { id: 'ev_demo_2', invoiceId: 'inv_demo_003', invoiceNo: 'SJ-003', type: 'arrive', at: iso(10, 55, -1), label: '광주광역시 광산구 수완동', lat: 35.21, lng: 126.83, accuracy: 38 },
+    ],
+    meta: { demo: true, createdAt: new Date().toISOString() },
+  };
+}
+
+/* ---------------- 저장 ---------------- */
+export function persistNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  return adapter.save(state).catch((err) => {
+    console.error('[store] 저장 실패', err);
+    emitError(err.message || '저장에 실패했습니다.');
+  });
+}
+
+function commit({ silent = false } = {}) {
+  if (!ready) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { persistNow(); }, 120);
+  if (!silent) store.notify();
+}
+
+window.addEventListener('pagehide', () => { if (ready) persistNow(); });
+document.addEventListener('visibilitychange', () => {
+  if (ready && document.visibilityState === 'hidden') persistNow();
+});
+
+/* ---------------- 조회 ---------------- */
+export function findInvoice(id) {
+  return state.invoices.find((inv) => inv.id === id) || null;
+}
+export function findInvoiceByCode(code) {
+  const key = String(code || '').trim().toUpperCase();
+  if (!key) return null;
+  return state.invoices.find((inv) => String(inv.signCode || '').toUpperCase() === key) || null;
+}
+export function findSite(id) {
+  return state.sites.find((s) => s.id === id) || null;
+}
+export function invoiceTotal(items) {
+  return (items || []).reduce((sum, it) => sum + (Number(it.qty) || 0) * (Number(it.unitPrice) || 0), 0);
+}
+export function nextInvoiceNo() {
+  const max = state.invoices.reduce((m, inv) => {
+    const n = Number(String(inv.no || '').replace(/[^0-9]/g, ''));
+    return Number.isFinite(n) ? Math.max(m, n) : m;
+  }, 0);
+  return `SJ-${String(max + 1).padStart(3, '0')}`;
+}
+export function newSignCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 4; i += 1) out += chars[Math.floor(Math.random() * chars.length)];
+  return `SIGN-${out}`;
+}
+export function newSiteCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 4; i += 1) out += chars[Math.floor(Math.random() * chars.length)];
+  return `SITE-${out}`;
+}
+export function findSiteByCode(code) {
+  const key = String(code || '').trim().toUpperCase();
+  if (!key) return null;
+  return state.sites.find((s) => String(s.code || '').toUpperCase() === key) || null;
+}
+export function updateProfile(patch) {
+  state.profile = { ...state.profile, ...patch };
+  commit();
+  return state.profile;
+}
+export function joinSiteByCode(code) {
+  const site = findSiteByCode(code);
+  if (!site) return { ok: false, reason: 'notfound' };
+  const joined = new Set(state.profile.joinedSites || []);
+  joined.add(site.id);
+  state.profile.joinedSites = Array.from(joined);
+  commit();
+  return { ok: true, site };
+}
+export function siteInvoices(siteId) {
+  return state.invoices.filter((inv) => inv.siteId === siteId);
+}
+export function siteMembers(siteId, role) {
+  const site = findSite(siteId);
+  if (!site) return [];
+  return role ? site.members.filter((m) => m.role === role) : site.members;
+}
+
+/* ---------------- 변경 ---------------- */
+export function updateCompany(patch) {
+  state.company = { ...state.company, ...patch };
+  commit();
+}
+
+export function addInvoice(input) {
+  const items = (input.items || []).filter((it) => it.name || it.qty || it.unitPrice);
+  const now = new Date().toISOString();
+  const site = input.siteId ? findSite(input.siteId) : null;
+  const inv = {
+    id: uid('inv'),
+    no: nextInvoiceNo(),
+    status: 'sent',
+    createdAt: now,
+    updatedAt: now,
+    sentAt: now,
+    siteId: input.siteId || '',
+    siteName: input.siteName || site?.name || '',
+    siteAddress: input.siteAddress || site?.address || '',
+    sender: {
+      company: input.senderCompany || state.company.name || '',
+      manager: input.senderManager || state.company.manager || '',
+      phone: input.senderPhone || state.company.phone || '',
+    },
+    recipient: { name: input.recipientName || '', phone: input.recipientPhone || '', email: input.recipientEmail || '' },
+    driver: {
+      name: input.driverName || '',
+      phone: input.driverPhone || '',
+      vehicle: input.driverVehicle || '',
+    },
+    items,
+    total: invoiceTotal(items),
+    memo: input.memo || '',
+    photo: input.photo || null,
+    signCode: newSignCode(),
+    signature: null,
+    signerName: '',
+    signMemo: '',
+    signedAt: null,
+  };
+  state.invoices.unshift(inv);
+  commit();
+  return inv;
+}
+
+export function updateInvoice(id, patch) {
+  const inv = findInvoice(id);
+  if (!inv) return null;
+  Object.assign(inv, patch, { updatedAt: new Date().toISOString() });
+  commit();
+  return inv;
+}
+
+export function setInvoiceStatus(id, status) {
+  const inv = findInvoice(id);
+  if (!inv) return null;
+  const now = new Date().toISOString();
+  inv.status = status;
+  inv.updatedAt = now;
+  if (status === 'moving' && !inv.movingAt) inv.movingAt = now;
+  if (status === 'waiting' && !inv.waitingAt) inv.waitingAt = now;
+  if (status === 'sent' && !inv.sentAt) inv.sentAt = now;
+  commit();
+  return inv;
+}
+
+export function deleteInvoice(id) {
+  state.invoices = state.invoices.filter((inv) => inv.id !== id);
+  state.events = state.events.filter((ev) => ev.invoiceId !== id);
+  commit();
+}
+
+export function signInvoice(id, { code, signature, signerName, memo }) {
+  const inv = findInvoice(id);
+  if (!inv) return { ok: false, reason: 'notfound' };
+  if (String(inv.signCode).toUpperCase() !== String(code || '').toUpperCase()) return { ok: false, reason: 'code' };
+  if (inv.status === 'done') return { ok: false, reason: 'already', invoice: inv };
+  if (!signature) return { ok: false, reason: 'signature' };
+  const now = new Date().toISOString();
+  inv.signature = signature;
+  inv.signerName = signerName || inv.recipient.name || '';
+  inv.signMemo = memo || '';
+  inv.signedAt = now;
+  inv.status = 'done';
+  inv.updatedAt = now;
+  if (!inv.waitingAt) inv.waitingAt = now;
+  commit();
+  return { ok: true, invoice: inv };
+}
+
+/* 현장 */
+export function addSite({ name, address, memo }) {
+  const site = {
+    id: uid('site'), code: newSiteCode(), name: name.trim(), address: (address || '').trim(), memo: (memo || '').trim(),
+    members: [], createdAt: new Date().toISOString(),
+  };
+  state.sites.unshift(site);
+  if (!Array.isArray(state.profile.joinedSites)) state.profile.joinedSites = [];
+  state.profile.joinedSites.push(site.id);
+  commit();
+  return site;
+}
+export function updateSite(id, patch) {
+  const site = findSite(id);
+  if (!site) return null;
+  Object.assign(site, patch);
+  state.invoices.forEach((inv) => {
+    if (inv.siteId === id) {
+      if (patch.name) inv.siteName = patch.name;
+      if (patch.address !== undefined) inv.siteAddress = patch.address;
+    }
+  });
+  commit();
+  return site;
+}
+export function deleteSite(id) {
+  state.sites = state.sites.filter((s) => s.id !== id);
+  state.invoices.forEach((inv) => { if (inv.siteId === id) { inv.siteId = ''; } });
+  commit();
+}
+export function addSiteMember(siteId, member) {
+  const site = findSite(siteId);
+  if (!site) return null;
+  const m = { id: uid('mem'), role: member.role || 'driver', name: member.name || '', phone: member.phone || '', vehicle: member.vehicle || '', email: member.email || '', company: member.company || '' };
+  site.members.push(m);
+  commit();
+  return m;
+}
+export function updateSiteMember(siteId, memberId, patch) {
+  const site = findSite(siteId);
+  if (!site) return null;
+  const m = site.members.find((x) => x.id === memberId);
+  if (!m) return null;
+  Object.assign(m, patch);
+  commit();
+  return m;
+}
+export function removeSiteMember(siteId, memberId) {
+  const site = findSite(siteId);
+  if (!site) return;
+  site.members = site.members.filter((m) => m.id !== memberId);
+  commit();
+}
+
+/* 기사·거래처 */
+export function addDriver({ name, phone, vehicle }) {
+  const d = { id: uid('drv'), name: name.trim(), phone: (phone || '').trim(), vehicle: (vehicle || '').trim() };
+  state.drivers.push(d);
+  commit();
+  return d;
+}
+export function updateDriver(id, patch) {
+  const d = state.drivers.find((x) => x.id === id);
+  if (!d) return null;
+  Object.assign(d, patch);
+  commit();
+  return d;
+}
+export function deleteDriver(id) {
+  state.drivers = state.drivers.filter((d) => d.id !== id);
+  commit();
+}
+export function addClient({ name, phone, email }) {
+  const c = { id: uid('cli'), name: name.trim(), phone: (phone || '').trim(), email: (email || '').trim() };
+  state.clients.push(c);
+  commit();
+  return c;
+}
+export function updateClient(id, patch) {
+  const c = state.clients.find((x) => x.id === id);
+  if (!c) return null;
+  Object.assign(c, patch);
+  commit();
+  return c;
+}
+export function deleteClient(id) {
+  state.clients = state.clients.filter((c) => c.id !== id);
+  commit();
+}
+
+/* 기사 위치 기록 */
+export function addEvent({ invoiceId, type, label, lat, lng, accuracy, at }) {
+  const inv = findInvoice(invoiceId);
+  const ev = {
+    id: uid('ev'), invoiceId, invoiceNo: inv?.no || '', type,
+    at: at || new Date().toISOString(), label: label || '', lat, lng, accuracy: accuracy ?? null,
+  };
+  state.events.unshift(ev);
+  if (inv) {
+    const now = ev.at;
+    inv.updatedAt = now;
+    if (type === 'start' && inv.status === 'sent') {
+      inv.status = 'moving';
+      inv.movingAt = now;
+    }
+    if (type === 'arrive' && inv.status !== 'done') {
+      inv.status = 'waiting';
+      inv.waitingAt = now;
+    }
+  }
+  commit();
+  return ev;
+}
+export function deleteEvent(id) {
+  state.events = state.events.filter((e) => e.id !== id);
+  commit();
+}
+
+/* 데이터 관리 */
+export function exportStateJSON() {
+  return JSON.stringify({ app: 'electronic-invoice', exportedAt: new Date().toISOString(), state }, null, 2);
+}
+export async function importStateJSON(text) {
+  const parsed = JSON.parse(text);
+  const next = normalize(parsed.state || parsed);
+  if (!next) throw new Error('백업 파일 형식이 올바르지 않습니다.');
+  state = next;
+  await persistNow();
+  store.notify();
+  return state;
+}
+export async function resetAll({ keepCompany = false } = {}) {
+  const company = keepCompany ? state.company : { name: '', manager: '', phone: '', address: '' };
+  state = {
+    version: 1, company,
+    profile: { name: '', phone: '', email: '', role: 'all', joinedSites: [] },
+    invoices: [], sites: [], drivers: [], clients: [], events: [],
+    meta: { demo: false, createdAt: new Date().toISOString() },
+  };
+  await persistNow();
+  store.notify();
+}
+export function storageUsage() {
+  const bytes = adapter.usageBytes ? adapter.usageBytes() : 0;
+  return { bytes, limit: 5 * 1024 * 1024 };
+}
+
+/* 오늘 기준 집계 */
+export function counts() {
+  const base = { all: state.invoices.length, sent: 0, moving: 0, waiting: 0, done: 0 };
+  state.invoices.forEach((inv) => { if (base[inv.status] !== undefined) base[inv.status] += 1; });
+  return base;
+}
+export function signedBetween(from, to) {
+  const localDay = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
+  return state.invoices.filter((inv) => {
+    if (inv.status !== 'done' || !inv.signedAt) return false;
+    const d = localDay(inv.signedAt);
+    if (from && d < from) return false;
+    if (to && d > to) return false;
+    return true;
+  }).sort((a, b) => (a.signedAt < b.signedAt ? 1 : -1));
+}
