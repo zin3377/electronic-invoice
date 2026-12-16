@@ -537,10 +537,10 @@ h1, h2, h3, h4, p { margin: 0; }
   .print-sheet {
     border: 0; border-radius: 0; padding: 0; box-shadow: none;
     page-break-inside: avoid; break-inside: avoid;
-    page-break-after: always; break-after: page;
     font-size: 10.5pt;
   }
-  .print-sheet:last-of-type { page-break-after: auto; break-after: auto; }
+  /* 인수증은 1건 = A4 1장. 장이 바뀔 때만 페이지를 넘긴다(마지막 장 뒤 빈 페이지 방지) */
+  .print-sheet + .print-sheet { page-break-before: always; break-before: page; }
   .print-sheet h1 { font-size: 19pt; margin-bottom: 2px; }
   .print-sheet .ps-sub { margin-bottom: 10px; }
   .print-sheet .ps-meta { font-size: 9pt; gap: 3px 16px; margin-bottom: 8px; }

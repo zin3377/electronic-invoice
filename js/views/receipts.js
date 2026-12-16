@@ -196,7 +196,7 @@ export function csvRows(invoices) {
       inv.no,
       '인수완료',
       (inv.createdAt || '').slice(0, 10),
-      localDay(inv.signedAt),
+      fmtDateTime(inv.signedAt),
       inv.siteName || '',
       inv.siteAddress || '',
       inv.sender?.company || '',

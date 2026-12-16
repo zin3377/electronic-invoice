@@ -12,7 +12,11 @@ export async function renderLocation(ctx) {
     state.invoiceId = active[0]?.id || '';
   }
   const sel = findInvoice(state.invoiceId);
-  const events = [...s.events].slice(0, 24);
+  const todayKey = new Date().toDateString();
+  const isToday = (ev) => new Date(ev.at).toDateString() === todayKey;
+  const todayEvents = s.events.filter(isToday).slice(0, 24);
+  const events = todayEvents.length ? todayEvents : [...s.events].slice(0, 8);
+  const timelineTitle = todayEvents.length ? '오늘 기록' : '최근 기록';
 
   root.innerHTML = `
     <div class="page-head">
@@ -49,7 +53,7 @@ export async function renderLocation(ctx) {
       ` : `<div class="note-box" style="margin-top:10px">등록된 송장이 없습니다. <a href="#/invoices">송장을 먼저 등록</a>해 주세요.</div>`}
     </div>
 
-    <div class="section-title">오늘 기록 <span class="count">${events.length}건</span></div>
+    <div class="section-title">${timelineTitle} <span class="count">${events.length}건</span></div>
     <div id="locTimeline">
       ${events.length ? `<div class="timeline">${events.map(eventItem).join('')}</div>` : `<div class="empty" style="padding:26px 12px"><div class="ico">${icon('crosshair')}</div><h3>아직 위치 기록이 없습니다</h3><p>기사가 위 버튼을 누르면 시각과 대략 위치가 남습니다.</p></div>`}
     </div>
