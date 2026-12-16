@@ -91,25 +91,25 @@ function seedState() {
   const siteB = 'site_demo_b';
   return {
     version: 1,
-    company: { name: '한빛건재', manager: '김한빛', phone: '010-1234-5678', address: '광주광역시 광산구 하남산단로 12' },
+    company: { name: '한빛건재', manager: '김한빛', phone: '010-1234-5678', address: '서울특별시 강남구 테헤란로 152' },
     profile: { name: '김한빛', phone: '010-1234-5678', email: 'manager@hanbit.co.kr', role: 'all', joinedSites: [siteA, siteB] },
     sites: [
       {
-        id: siteA, code: 'SITE-A1B2', name: '광주 첨단 A동 신축현장', address: '광주광역시 광산구 첨단중앙로 123',
+        id: siteA, code: 'SITE-A1B2', name: '서울 강남 A동 신축현장', address: '서울특별시 강남구 테헤란로 152',
         memo: '3층 자재 반입 · 오전 9시 이후 하차', createdAt: iso(8, 0, -6),
         members: [
-          { id: 'mem_a1', role: 'origin', name: '한빛건재 자재창고', phone: '062-123-4567', vehicle: '' },
+          { id: 'mem_a1', role: 'origin', name: '한빛건재 자재창고', phone: '02-123-4567', vehicle: '' },
           { id: 'mem_a2', role: 'driver', name: '김철수', phone: '010-1234-5678', vehicle: '82가 1234' },
           { id: 'mem_a3', role: 'driver', name: '박영수', phone: '010-9876-5432', vehicle: '12나 3456' },
-          { id: 'mem_a4', role: 'dest', name: '이소장', phone: '010-2222-3333', vehicle: '', email: 'lee@cheomdan.co.kr' },
+          { id: 'mem_a4', role: 'dest', name: '이소장', phone: '010-2222-3333', vehicle: '', email: 'lee@gangnam.co.kr' },
         ],
       },
       {
-        id: siteB, code: 'SITE-C3D4', name: '수완동 근린생활시설', address: '광주광역시 광산구 수완로 45',
+        id: siteB, code: 'SITE-C3D4', name: '서울 송파 문정동 근린생활시설', address: '서울특별시 송파구 법원로 128',
         memo: '지하 주차장 진입 높이 2.4m', createdAt: iso(9, 20, -9),
         members: [
-          { id: 'mem_b1', role: 'origin', name: '한빛건재 자재창고', phone: '062-123-4567', vehicle: '' },
-          { id: 'mem_b2', role: 'driver', name: '김철수', phone: '010-1234-5678', vehicle: '82가 1234' },
+          { id: 'mem_b1', role: 'origin', name: '한빛건재 자재창고', phone: '02-123-4567', vehicle: '' },
+          { id: 'mem_b2', role: 'driver', name: '김철수', phone: '010-123-4567', vehicle: '82가 1234' },
           { id: 'mem_b3', role: 'dest', name: '최과장', phone: '010-4444-5555', vehicle: '', email: 'choi@daesung.co.kr' },
         ],
       },
@@ -119,16 +119,16 @@ function seedState() {
       { id: 'drv_2', name: '박영수', phone: '010-9876-5432', vehicle: '12나 3456' },
     ],
     clients: [
-      { id: 'cli_1', name: '첨단건설 · 이소장', phone: '010-2222-3333', email: 'lee@cheomdan.co.kr' },
+      { id: 'cli_1', name: '강남건설 · 이소장', phone: '010-2222-3333', email: 'lee@gangnam.co.kr' },
       { id: 'cli_2', name: '대성산업 · 최과장', phone: '010-4444-5555', email: 'choi@daesung.co.kr' },
     ],
     invoices: [
       {
         id: 'inv_demo_001', no: 'SJ-001', status: 'sent',
         createdAt: iso(8, 10), updatedAt: iso(8, 10), sentAt: iso(8, 12),
-        siteId: siteA, siteName: '광주 첨단 A동 신축현장', siteAddress: '광주광역시 광산구 첨단중앙로 123',
+        siteId: siteA, siteName: '서울 강남 A동 신축현장', siteAddress: '서울특별시 강남구 테헤란로 152',
         sender: { company: '한빛건재', manager: '김한빛', phone: '010-1234-5678' },
-        recipient: { name: '이소장', phone: '010-2222-3333', email: 'lee@cheomdan.co.kr' },
+        recipient: { name: '이소장', phone: '010-2222-3333', email: 'lee@gangnam.co.kr' },
         driver: { name: '김철수', phone: '010-1234-5678', vehicle: '82가 1234' },
         items: [
           { name: '각재(다포) 30×30', qty: 200, unitPrice: 1500 },
@@ -142,9 +142,9 @@ function seedState() {
       {
         id: 'inv_demo_002', no: 'SJ-002', status: 'waiting',
         createdAt: iso(9, 5), updatedAt: iso(10, 40), sentAt: iso(9, 6), movingAt: iso(9, 40), waitingAt: iso(10, 40),
-        siteId: siteA, siteName: '광주 첨단 A동 신축현장', siteAddress: '광주광역시 광산구 첨단중앙로 123',
+        siteId: siteA, siteName: '서울 강남 A동 신축현장', siteAddress: '서울특별시 강남구 테헤란로 152',
         sender: { company: '한빛건재', manager: '김한빛', phone: '010-1234-5678' },
-        recipient: { name: '이소장', phone: '010-2222-3333', email: 'lee@cheomdan.co.kr' },
+        recipient: { name: '이소장', phone: '010-2222-3333', email: 'lee@gangnam.co.kr' },
         driver: { name: '박영수', phone: '010-9876-5432', vehicle: '12나 3456' },
         items: [{ name: '합판 12T 1,220×2,440', qty: 40, unitPrice: 18000 }],
         total: 720000,
@@ -156,7 +156,7 @@ function seedState() {
         id: 'inv_demo_003', no: 'SJ-003', status: 'done',
         createdAt: iso(8, 30, -1), updatedAt: iso(11, 20, -1), sentAt: iso(8, 31, -1), movingAt: iso(9, 5, -1), waitingAt: iso(10, 55, -1),
         signedAt: iso(11, 2, -1),
-        siteId: siteB, siteName: '수완동 근린생활시설', siteAddress: '광주광역시 광산구 수완로 45',
+        siteId: siteB, siteName: '서울 송파 문정동 근린생활시설', siteAddress: '서울특별시 송파구 법원로 128',
         sender: { company: '한빛건재', manager: '김한빛', phone: '010-1234-5678' },
         recipient: { name: '최과장', phone: '010-4444-5555', email: 'choi@daesung.co.kr' },
         driver: { name: '김철수', phone: '010-1234-5678', vehicle: '82가 1234' },
@@ -168,8 +168,8 @@ function seedState() {
       },
     ],
     events: [
-      { id: 'ev_demo_1', invoiceId: 'inv_demo_003', invoiceNo: 'SJ-003', type: 'start', at: iso(9, 5, -1), label: '광주광역시 광산구 하남동', lat: 35.23, lng: 126.79, accuracy: 45 },
-      { id: 'ev_demo_2', invoiceId: 'inv_demo_003', invoiceNo: 'SJ-003', type: 'arrive', at: iso(10, 55, -1), label: '광주광역시 광산구 수완동', lat: 35.21, lng: 126.83, accuracy: 38 },
+      { id: 'ev_demo_1', invoiceId: 'inv_demo_003', invoiceNo: 'SJ-003', type: 'start', at: iso(9, 5, -1), label: '서울특별시 강남구 역삼동', lat: 37.500, lng: 127.036, accuracy: 45 },
+      { id: 'ev_demo_2', invoiceId: 'inv_demo_003', invoiceNo: 'SJ-003', type: 'arrive', at: iso(10, 55, -1), label: '서울특별시 송파구 문정동', lat: 37.485, lng: 127.122, accuracy: 38 },
     ],
     meta: { demo: true, createdAt: new Date().toISOString() },
   };

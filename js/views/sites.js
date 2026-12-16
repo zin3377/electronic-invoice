@@ -64,9 +64,9 @@ export function openSiteForm(site = null) {
   const body = `
     <div class="stack">
       <div class="field"><label for="siteName">현장명 <span class="muted">*</span></label>
-        <input class="input" id="siteName" placeholder="예: 광주 첨단 A동 신축현장" value="${esc(site?.name || '')}" /></div>
+        <input class="input" id="siteName" placeholder="예: 서울 강남 A동 신축현장" value="${esc(site?.name || '')}" /></div>
       <div class="field"><label for="siteAddr">현장 주소</label>
-        <input class="input" id="siteAddr" placeholder="예: 광주광역시 광산구 첨단중앙로 123" value="${esc(site?.address || '')}" /></div>
+        <input class="input" id="siteAddr" placeholder="예: 서울특별시 강남구 테헤란로 152" value="${esc(site?.address || '')}" /></div>
       <div class="field"><label for="siteMemo">메모</label>
         <textarea class="textarea" id="siteMemo" rows="2" placeholder="예: 오전 9시 이후 하차, 3층 반입">${esc(site?.memo || '')}</textarea></div>
     </div>`;

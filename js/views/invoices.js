@@ -28,8 +28,6 @@ export async function renderInvoices(ctx) {
       </div>
     </div>
 
-    ${roleSwitcher()}
-
     <div class="stats" role="tablist" aria-label="상태 필터">
       ${statCard('all', '전체', counts.all, ui.filter === 'all')}
       ${statCard('sent', '발송', counts.sent, ui.filter === 'sent', 'sent')}
@@ -267,7 +265,7 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
           <option value="__new" ${!siteId && s.sites.length ? '' : ''}>＋ 새 현장 직접 입력</option>
         </select>
         <div id="newSiteFields" style="display:none;margin-top:8px" class="stack">
-          <input class="input" id="newSiteName" placeholder="현장명 (예: 광주 첨단 B동 신축현장)" />
+          <input class="input" id="newSiteName" placeholder="현장명 (예: 서울 강남 B동 신축현장)" />
           <input class="input" id="newSiteAddr" placeholder="현장 주소" />
         </div>
       </div>

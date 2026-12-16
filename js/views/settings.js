@@ -96,25 +96,8 @@ export async function renderSettings(ctx) {
         </div>
         <input type="file" id="importFile" class="sr-only" accept="application/json,.json" />
         <div class="tiny muted" style="margin-top:8px">사진은 압축해 저장합니다. 용량이 부족하면 오래된 인수증을 JSON으로 백업한 뒤 초기화하세요.</div>
+        <div class="tiny muted" style="margin-top:6px">앱 버전 v${APP_VERSION}</div>
       </div>
-    </div>
-
-    <div class="card card-pad" style="margin-top:12px">
-      <div class="section-title" style="margin-top:0">저장 방식 · 백엔드</div>
-      <dl class="kv">
-        <dt>현재 모드</dt><dd>${API_MODE === 'remote' ? '클라우드 백엔드' : '로컬 저장 (localStorage)'}</dd>
-        <dt>저장 위치</dt><dd>${esc(store.adapter.label)}</dd>
-        <dt>기기 간 공유</dt><dd>${API_MODE === 'remote' ? '지원 (D1 + R2)' : '미지원 — 같은 브라우저에서만 열립니다'}</dd>
-      </dl>
-      <div class="note-box" style="margin-top:12px">
-        <strong>다른 기기에서 사인 링크를 열려면</strong>
-        <ul>
-          <li><code>worker/</code> 폴더의 Cloudflare Workers(D1 + R2) 스캐폴드를 배포하고</li>
-          <li><code>js/config.js</code>에서 <code>API_MODE='remote'</code>, <code>API_BASE_URL</code>을 넣으면 됩니다.</li>
-          <li>자세한 절차는 저장소 <code>README.md</code> · <code>worker/README.md</code> 참고.</li>
-        </ul>
-      </div>
-      <div class="tiny muted" style="margin-top:10px">앱 버전 v${APP_VERSION} · 정적 배포(GitHub Pages) · 유료 OCR/알림톡 미사용</div>
     </div>
   `;
 
@@ -225,7 +208,7 @@ function openDriverForm(driver = null) {
 function openClientForm(client = null) {
   const body = `
     <div class="stack">
-      <div class="field"><label for="cName">거래처 · 담당자</label><input class="input" id="cName" value="${esc(client?.name || '')}" placeholder="예: 첨단건설 · 이소장" /></div>
+      <div class="field"><label for="cName">거래처 · 담당자</label><input class="input" id="cName" value="${esc(client?.name || '')}" placeholder="예: 강남건설 · 이소장" /></div>
       <div class="field"><label for="cPhone">연락처</label><input class="input" id="cPhone" type="tel" inputmode="tel" value="${esc(client?.phone || '')}" placeholder="010-0000-0000" /></div>
       <div class="field"><label for="cEmail">이메일 <span class="muted tiny">(사인 요청 보낼 주소)</span></label><input class="input" id="cEmail" type="email" inputmode="email" value="${esc(client?.email || '')}" placeholder="manager@company.co.kr" /></div>
     </div>`;
