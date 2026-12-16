@@ -1,36 +1,9 @@
 /* 서비스 워커 — 홈 화면 추가(설치) + 오프라인 열람용. network-first 라서 새 배포가 바로 반영됩니다. */
-const CACHE = 'electronic-invoice-v1.1.0';
-const CORE = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './css/app.css',
-  './js/app.js',
-  './js/api.js',
-  './js/config.js',
-  './js/store.js',
-  './js/ui.js',
-  './js/utils.js',
-  './js/install.js',
-  './js/views/invoices.js',
-  './js/views/sites.js',
-  './js/views/location.js',
-  './js/views/receipts.js',
-  './js/views/settings.js',
-  './js/views/sign.js',
-  './js/views/print.js',
-  './icons/icon.svg',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-];
+const CACHE = 'electronic-invoice-v1.1.1';
 
 self.addEventListener('install', (event) => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(CACHE);
-    // 일부 파일이 없어도 설치는 계속 (addAll은 하나만 실패해도 전부 실패)
-    await Promise.all(CORE.map((url) => cache.add(new Request(url, { cache: 'reload' })).catch(() => {})));
-    await self.skipWaiting();
-  })());
+  // 설치 단계에서는 캐시를 미리 받지 않고 바로 활성화한다(설치 지연·실패 방지).
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {
@@ -64,7 +37,7 @@ self.addEventListener('fetch', (event) => {
       const hit = await caches.match(req, { ignoreSearch: true });
       if (hit) return hit;
       if (req.mode === 'navigate') {
-        const fallback = await caches.match('./index.html');
+        const fallback = await caches.match('./index.html', { ignoreSearch: true });
         if (fallback) return fallback;
       }
       throw err;

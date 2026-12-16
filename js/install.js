@@ -39,9 +39,8 @@ window.addEventListener('appinstalled', () => {
 function bannerHTML() {
   return `
     <div class="install-banner" role="region" aria-label="홈 화면 추가 안내">
-      <div class="ib-icon" aria-hidden="true">📱</div>
       <button class="ib-main" type="button" id="ibInstall">
-        <strong>홈 화면에 앱 추가</strong>
+        <strong>📱 홈 화면에 앱 추가</strong>
         <span>한 번 추가하면 아이콘으로 바로 열립니다</span>
       </button>
       <button class="ib-close" type="button" id="ibClose" aria-label="설치 안내 닫기">${icon('x')}</button>
