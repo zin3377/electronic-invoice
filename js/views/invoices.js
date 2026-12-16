@@ -646,9 +646,9 @@ export function openInvoiceDetail(ctx, id) {
         ${statusBadge(inv.status)}
       </div>
 
-      ${inv.photo?.dataUrl ? `<div class="photo-preview photo-preview--zoom" data-photo-zoom="송장 사진 크게 보기" role="button" tabindex="0" aria-label="송장 사진 크게 보기">
-        ${photoImg(inv.photo.dataUrl, '송장 사진')}
-        <span class="photo-zoom-hint">${icon('search')}크게 보기</span>
+      ${inv.photo?.dataUrl ? `<div class="photo-block photo-preview--zoom" data-photo-zoom="송장 사진 크게 보기" role="button" tabindex="0" aria-label="송장 사진 크게 보기">
+        <div class="photo-block-head"><span>송장 사진</span><span class="photo-zoom-hint">${icon('search')}크게 보기</span></div>
+        <div class="photo-preview">${photoImg(inv.photo.dataUrl, '송장 사진')}</div>
       </div>` : ''}
 
       <dl class="kv">
