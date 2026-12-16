@@ -1,5 +1,5 @@
 /* 데이터 계층 — 상태·시드·변경·저장 (localStorage 어댑터) */
-import { createAdapter, STORAGE_KEY } from './api.js';
+import { createAdapter, LocalAdapter, STORAGE_KEY } from './api.js';
 import { uid } from './utils.js';
 
 export const STATUS = {
