@@ -18,14 +18,16 @@ const CORS_METHODS = 'GET,POST,PUT,DELETE,OPTIONS';
 const CORS_HEADERS = 'content-type,authorization,x-site-code';
 
 // 2026-12 기준 gemini-2.5-flash 는 신규 사용자에게 제공되지 않는다("no longer available to new users").
-// 먼저 빠르고 안정적인 gemini-3.1-flash-lite(thinking 끔)로 인식하고,
-// 혼잡(503)·시간 초과 때는 gemini-3.8-flash → gemini-3.5-flash-lite 순으로 넘어간다.
-const OCR_MODELS = [
+// 빠르고 안정적인 gemini-3.1-flash-lite(thinking 끔)를 먼저 쓰고, 혼잡(503)·시간 초과 때
+// 같은 계열 preview → 한 번 더 재시도 → gemini-3.8-flash 순으로 넘어간다.
+// (gemini-3.5-flash-lite 는 이름·품목을 잘못 읽는 경우가 있어 쓰지 않는다)
+const OCR_ATTEMPTS = [
+  { model: 'gemini-3.1-flash-lite', thinking: 0, timeoutMs: 12000 },
+  { model: 'gemini-3.1-flash-lite-preview', thinking: 0, timeoutMs: 12000 },
   { model: 'gemini-3.1-flash-lite', thinking: 0, timeoutMs: 15000 },
-  { model: 'gemini-3.8-flash', thinking: 0, timeoutMs: 20000 },
-  { model: 'gemini-3.5-flash-lite', thinking: null, timeoutMs: 15000 },
+  { model: 'gemini-3.8-flash', thinking: 0, timeoutMs: 18000 },
 ];
-const OCR_TOTAL_BUDGET_MS = 55000;
+const OCR_TOTAL_BUDGET_MS = 50000;
 const OCR_MAX_BASE64 = 8 * 1024 * 1024; // 약 6MB 이미지까지 (앱은 240KB 내외로 압축해 보냄)
 
 /** Cloudflare Pages(Functions/Advanced mode) 와 Workers 양쪽에서 쓰는 진입점 */
@@ -264,23 +266,23 @@ async function saveMedia(env, dataUrl, kind = 'photo') {
 const OCR_PROMPT = `너는 한국 건설자재 납품 거래명세서·납품서·송장 사진에서 정보를 읽어 JSON으로 정리하는 도우미다.
 사진(휴대폰 스크린샷 안에 작게 들어 있는 문서 이미지 포함)에서 아래 항목을 찾아 정확히 추출하라.
 
-- siteName: 공급받는자(도착지)의 상호 또는 현장명. 예: "반달건설 현장A". 없으면 "".
-- siteAddress: 납품장소 또는 공급받는자 주소. 없으면 "".
-- recipientName: 공급받는자 담당자(수취인) 이름.
-- recipientPhone: 공급받는자·수취인 연락처.
-- recipientEmail: 수취인 이메일. 없으면 "".
-- driverName: 배송기사(운송기사) 이름. 없으면 "".
-- driverPhone: 배송기사 연락처. 없으면 "".
-- driverVehicle: 차량번호. 없으면 "".
-- items: 품목 표의 각 행을 순서대로. name 은 품목명과 규격을 자연스럽게 합친 이름(단위 열의 "포·㎥·본·장" 같은 단위는 넣지 않음), qty 는 수량(숫자만), price 는 단가(원, 숫자만; 쉼표·"원" 표기 제외).
-- memo: 송장번호·거래일자·납품일시·특이사항 등을 짧게 요약. 예: "송장번호 SAMPLE-20261216-001 · 거래일자 2026-12-16". 없으면 "".
+문서의 칸 이름과 JSON 필드 대응:
+- '공급받는 자'(도착지) 칸의 '상호' → siteName (예: "반달건설 현장A")
+- 같은 칸의 '납품장소' 또는 주소 → siteAddress
+- 같은 칸의 '담당자' → recipientName
+- 같은 칸의 '연락처' → recipientPhone, '이메일' → recipientEmail
+- '배송기사'(운송기사) 칸의 기사명 → driverName, 연락처 → driverPhone, 차량번호 → driverVehicle
+- 품목 표의 각 행: 품목(품명)과 규격을 자연스럽게 합친 이름 → items[].name, 수량 → items[].qty(숫자), 단가 → items[].price(숫자, 원)
+- 송장번호·거래일자·납품일시·특이사항 등을 짧게 요약 → memo (예: "송장번호 SAMPLE-20261216-001 · 거래일자 2026-12-16")
 
 규칙:
-1. 문서에 "(가상)", "(샘플)", "SAMPLE" 같은 예시 표기가 이름·차량번호에 붙어 있으면 실제 값에서는 빼고 적는다. (예: "김철수(가상)" → "김철수", "12가 3456 (샘플)" → "12가 3456")
-2. 보이는 글자만 근거로 한다. 추측해서 값을 만들지 않는다. 확실하지 않으면 빈 문자열이나 0으로 둔다.
-3. 전화번호는 문서에 적힌 형식 그대로 쓴다. (예: 010-1234-5678)
-4. 단가가 없고 금액만 있으면 수량으로 나누어 단가를 구한다.
-5. 금액 단위는 원이다. 수량·단가는 숫자(정수 또는 소수)로만 적는다.`;
+1. 맨 위 '공급자' 칸(보내는 회사)의 상호·담당자·연락처는 절대 쓰지 않는다. 반드시 '공급받는 자' 칸과 '배송기사' 칸에서만 읽는다.
+2. 문서에 "(가상)", "(샘플)", "SAMPLE" 같은 예시 표기가 이름·차량번호에 붙어 있으면 실제 값에서는 빼고 적는다. (예: "김철수(가상)" → "김철수", "12가 3456 (샘플)" → "12가 3456")
+3. 보이는 글자만 근거로 한다. 흐리거나 확실하지 않은 값(특히 이메일·주소)은 지어내지 말고 빈 문자열 "" 로 둔다. 문서에 없는 이메일·전화번호·이름을 만들어내지 않는다.
+4. 전화번호는 문서에 적힌 형식 그대로 쓴다. (예: 010-1234-5678)
+5. 단가가 없고 금액만 있으면 수량으로 나누어 단가를 구한다.
+6. 단위 열의 "포·㎥·본·장" 같은 단위는 품명에 넣지 않는다.
+7. 수량·단가는 숫자(정수 또는 소수)로만 적는다. 금액 단위는 원이다.`;
 
 const OCR_SCHEMA = {
   type: 'OBJECT',
@@ -321,7 +323,7 @@ function parseImageDataUrl(dataUrl) {
 async function recognizeInvoice(apiKey, mime, base64) {
   const startedAt = Date.now();
   let lastErr = null;
-  for (const { model, thinking, timeoutMs } of OCR_MODELS) {
+  for (const { model, thinking, timeoutMs } of OCR_ATTEMPTS) {
     if (Date.now() - startedAt > OCR_TOTAL_BUDGET_MS) break;
     try {
       return await callGeminiOcr(apiKey, model, thinking, timeoutMs, mime, base64);

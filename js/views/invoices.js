@@ -5,7 +5,7 @@ import {
 } from '../store.js';
 import {
   esc, icon, toast, openSheet, closeSheet, confirmDialog, compressImage, kb, won, num,
-  fmtDate, fmtDateTime, addressFieldHtml, wireAddressSearch,
+  fmtDate, fmtDateTime, addressFieldHtml, wireAddressSearch, prepareOcrImage,
 } from '../utils.js';
 import { captureLocationEvent } from './location.js';
 import {
@@ -515,8 +515,16 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
     }
     show('is-busy', `${icon('refresh')}<span>AI가 송장 내용을 자동 인식하는 중…</span>`);
     try {
-      const result = await adapter.ocrInvoice(target.dataUrl);
+      /* 사진 안에서 종이(송장) 영역을 찾아 잘라 키운 이미지로 먼저 인식한다 */
+      const prep = await prepareOcrImage(target.dataUrl);
+      let result = await adapter.ocrInvoice(prep.dataUrl);
       if (seq !== ocrSeq || photo !== target) return;
+      const hasContent = r => !!(r && ((r.items && r.items.length) || r.recipientName || r.driverName || r.siteName));
+      if (!hasContent(result) && prep.cropped) {
+        // 잘라낸 영역에서 아무것도 못읽었으면 원본 사진으로 한 번 더
+        result = await adapter.ocrInvoice(target.dataUrl);
+        if (seq !== ocrSeq || photo !== target) return;
+      }
       const filled = applyOcrResult(result);
       if (filled) {
         show('is-done', `${icon('check')}<span>AI 자동 인식 완료 · 품목 ${result.items.length}개와 수취인·기사 정보를 채웠습니다. 내용을 확인해 주세요.</span>`);

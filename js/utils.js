@@ -374,6 +374,102 @@ export function bytesOf(dataUrl) {
   const base64 = dataUrl.split(',')[1] || '';
   return Math.round(base64.length * 0.75);
 }
+
+/* ---------- AI 자동 인식용 이미지 준비 ---------- */
+/**
+ * 사진 안에서 흰 종이(송장 문서) 영역을 찾아 잘라내고 키운다.
+ * 스크린샷처럼 문서가 작게 들어 있거나 여백이 넓은 사진일수록 글자가 커져 인식률이 올라간다.
+ * 종이 영역을 찾지 못하거나 이미 문서가 화면을 가득 채우면 원본 압축 사진을 그대로 돌립니다.
+ */
+export async function prepareOcrImage(dataUrl) {
+  try {
+    const img = await loadImage(dataUrl);
+    const nw = img.naturalWidth || img.width;
+    const nh = img.naturalHeight || img.height;
+    if (!nw || !nh) return { dataUrl, cropped: false };
+
+    /* 1) 작은 해상도로 줄여 '밝은 종이' 영역을 찾는다 */
+    const WORK = 320;
+    const scale = Math.min(1, WORK / Math.max(nw, nh));
+    if (scale >= 1) return { dataUrl, cropped: false };
+    const w = Math.round(nw * scale);
+    const h = Math.round(nh * scale);
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+    const px = ctx.getImageData(0, 0, w, h).data;
+
+    const mask = new Uint8Array(w * h);
+    for (let i = 0, p = 0; i < w * h; i += 1, p += 4) {
+      const r = px[p], g = px[p + 1], b = px[p + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (lum >= 175 && Math.max(r, g, b) - Math.min(r, g, b) <= 45) mask[i] = 1;
+    }
+
+    /* 2) 연결 요소(덩이) 중 사진 가장자리에 닿지 않은 '종이처럼 꽉 찬 흰 영역' 중 가장 큰 것 */
+    const labels = new Int32Array(w * h);
+    const stack = new Int32Array(w * h);
+    let best = null;
+    let cur = 0;
+    for (let start = 0; start < w * h; start += 1) {
+      if (!mask[start] || labels[start]) continue;
+      cur += 1;
+      let top = 0;
+      stack[top++] = start;
+      labels[start] = cur;
+      let area = 0, x0 = w, y0 = h, x1 = 0, y1 = 0;
+      while (top > 0) {
+        const idx = stack[--top];
+        const x = idx % w;
+        const y = (idx - x) / w;
+        area += 1;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        if (x > 0 && mask[idx - 1] && !labels[idx - 1]) { labels[idx - 1] = cur; stack[top++] = idx - 1; }
+        if (x < w - 1 && mask[idx + 1] && !labels[idx + 1]) { labels[idx + 1] = cur; stack[top++] = idx + 1; }
+        if (y > 0 && mask[idx - w] && !labels[idx - w]) { labels[idx - w] = cur; stack[top++] = idx - w; }
+        if (y < h - 1 && mask[idx + w] && !labels[idx + w]) { labels[idx + w] = cur; stack[top++] = idx + w; }
+      }
+      const touchesEdge = x0 <= 0 || y0 <= 0 || x1 >= w - 1 || y1 >= h - 1;
+      if (touchesEdge) continue;
+      const bw = x1 - x0 + 1;
+      const bh = y1 - y0 + 1;
+      const bboxArea = bw * bh;
+      const fill = area / bboxArea;
+      const ratio = bw / bh;
+      const share = bboxArea / (w * h);
+      if (fill < 0.45 || share < 0.01 || share > 0.8 || ratio < 0.25 || ratio > 4) continue;
+      if (!best || area > best.area) best = { area, x0, y0, x1, y1 };
+    }
+    if (!best) return { dataUrl, cropped: false };
+
+    /* 3) 잘라내고, 글자가 작으면 최대 4배까지 키워 JPEG 로 다시 만든다 */
+    const pad = Math.max(2, Math.round(Math.max(best.x1 - best.x0, best.y1 - best.y0) * 0.04));
+    const sx = Math.max(0, (best.x0 - pad) / scale);
+    const sy = Math.max(0, (best.y0 - pad) / scale);
+    const sw = Math.min(nw - sx, (best.x1 - best.x0 + 1 + pad * 2) / scale);
+    const sh = Math.min(nh - sy, (best.y1 - best.y0 + 1 + pad * 2) / scale);
+    if (sw >= nw * 0.95 && sh >= nh * 0.95) return { dataUrl, cropped: false };
+    const up = Math.min(4, Math.max(1, 1400 / Math.max(sw, sh)));
+    const outW = Math.round(sw * up);
+    const outH = Math.round(sh * up);
+    const out = document.createElement('canvas');
+    out.width = outW;
+    out.height = outH;
+    const octx = out.getContext('2d');
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+    const croppedUrl = out.toDataURL('image/jpeg', 0.9);
+    if (!croppedUrl || croppedUrl.length > dataUrl.length * 5) return { dataUrl, cropped: false };
+    return { dataUrl: croppedUrl, cropped: true, width: outW, height: outH };
+  } catch (err) {
+    return { dataUrl, cropped: false };
+  }
+}
 export function kb(bytes) {
   if (!bytes) return '0KB';
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}KB`;
