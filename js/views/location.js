@@ -1,6 +1,7 @@
 /* 위치 — 기사 상차 출발 / 현장 도착 원터치 기록 (1회 조회, 백그라운드 추적 없음) */
 import { store, addEvent, deleteEvent, findInvoice, EVENT_TYPE, STATUS } from '../store.js';
 import { esc, icon, toast, confirmDialog, fmtDateTime, fmtTime, num } from '../utils.js';
+import { API_MODE } from '../config.js';
 
 const state = { invoiceId: '', busy: false };
 
@@ -63,7 +64,7 @@ export async function renderLocation(ctx) {
       <ul>
         <li>위치 권한을 <em>차단</em>하면 기록이 되지 않습니다. 브라우저 주소창의 자물쇠 → 위치 → 허용으로 바꿔 주세요.</li>
         <li>실내·지하주차장에서는 오차가 커질 수 있어 정확도(±m)를 함께 남깁니다.</li>
-        <li>기록은 이 브라우저에 저장되며, 설정에서 JSON으로 백업할 수 있습니다.</li>
+        <li>${API_MODE === 'remote' ? '기록은 클라우드 서버에 저장되어 다른 기기에서도 보입니다.' : '기록은 이 브라우저에 저장되며, 설정에서 JSON으로 백업할 수 있습니다.'}</li>
       </ul>
     </div>
   `;
