@@ -83,7 +83,7 @@ export function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email || '').trim());
 }
 
-/** 이메일 발송 중심 전달 시트 — 문자·카톡 자동 열기는 사용하지 않습니다. */
+/** 이메일 발송 중심 전달 시트 — 문자는 카드·상세의 [문자 보내기] 버튼으로 보냅니다. */
 export function openSendSheet(inv) {
   const url = signUrl(inv);
   const subject = emailSubject(inv);
@@ -118,7 +118,7 @@ export function openSendSheet(inv) {
         <button class="btn btn-sm" type="button" data-copy="mail">${icon('copy')}메일 내용 복사</button>
         <a class="btn btn-sm" href="${esc(url)}" target="_blank" rel="noopener">${icon('right')}사인 화면 미리보기</a>
       </div>
-      <div class="note-box tiny">메일 앱이 자동으로 열리지 않는 환경(PC 웹메일 등)에서는 <strong>메일 내용 복사</strong>로 제목·본문을 복사해 Gmail·네이버 메일에 붙여넣으면 됩니다. 문자 앱 자동 열기(<code>sms:</code>)는 화면이 깨질 수 있어 쓰지 않습니다.</div>
+      <div class="note-box tiny">메일 앱이 자동으로 열리지 않는 환경(PC 웹메일 등)에서는 <strong>메일 내용 복사</strong>로 제목·본문을 복사해 Gmail·네이버 메일에 붙여넣으면 됩니다. 휴대폰 문자로 보내려면 송장 카드·상세의 <strong>문자</strong> 버튼을 누르세요.</div>
     </div>`;
   const foot = document.createElement('div');
   foot.className = 'row';
@@ -169,6 +169,38 @@ export async function copySignLink(inv) {
   const ok = await copyText(url);
   toast(ok ? '사인 링크를 복사했습니다.' : '복사에 실패했습니다. 링크를 길게 눌러 복사해 주세요.', ok ? 'ok' : 'err');
   return ok;
+}
+
+/* ---------- 무료 문자 보내기 ---------- */
+export function smsMessage(inv, url = signUrl(inv)) {
+  const company = inv.sender?.company || '폼컴퍼니';
+  return `[${company}] ${inv.siteName || '현장'} 전자송장(${inv.no})이 도착했습니다.\n아래 링크에서 확인 후 서명해 주세요.\n${url}`;
+}
+
+export function smsDigits(inv) {
+  return String(inv.recipient?.phone || '').replace(/[^0-9+]/g, '');
+}
+
+export function smsHref(inv, url = signUrl(inv)) {
+  return `sms:${smsDigits(inv)}?body=${encodeURIComponent(smsMessage(inv, url))}`;
+}
+
+/** [문자 보내기] — 문자 앱을 sms: 링크로 열고, 같은 내용을 클립보드에도 복사한다 */
+export async function sendSms(inv) {
+  const url = signUrl(inv);
+  const msg = smsMessage(inv, url);
+  const digits = smsDigits(inv);
+  const copied = await copyText(msg);
+  if (!digits) toast('받는 사람 연락처가 없습니다. 번호만 입력하면 바로 보낼 수 있습니다.', 'err');
+  else if (copied) toast('문자 앱을 엽니다. 문자 내용도 복사해 두었습니다.', 'ok');
+  else toast('문자 앱을 엽니다. 복사에 실패했으니 내용을 길게 눌러 복사해 주세요.');
+  const a = document.createElement('a');
+  a.href = smsHref(inv, url);
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  return { copied, digits };
 }
 
 export function openShareSheet(inv) {

@@ -9,7 +9,7 @@ import {
 } from '../utils.js';
 import { captureLocationEvent } from './location.js';
 import {
-  statusBadge, driverText, openSendSheet, signUrl, openSignCodeSheet, copySignLink,
+  statusBadge, driverText, openSendSheet, signUrl, openSignCodeSheet, copySignLink, sendSms,
 } from '../ui.js';
 
 const ui = { filter: 'all', q: '' };
@@ -90,6 +90,7 @@ export async function renderInvoices(ctx) {
     const id = card.dataset.id;
     if (e.target.closest('[data-copy]')) { const inv = findInvoice(id); if (inv) copySignLink(inv); return; }
     if (e.target.closest('[data-share]')) { const inv = findInvoice(id); if (inv) openSendSheet(inv); return; }
+    if (e.target.closest('[data-sms]')) { const inv = findInvoice(id); if (inv) sendSms(inv); return; }
     if (e.target.closest('[data-sign]')) {
       const inv = findInvoice(id);
       if (inv) location.href = signUrl(inv);
@@ -167,6 +168,7 @@ function invoiceCard(inv) {
          <button class="btn btn-sm" type="button" data-share>${icon('share')}이메일</button>
          <button class="btn btn-sm btn-dark" type="button" data-open>${icon('file')}상세</button>`
       : `<button class="btn btn-sm btn-primary" type="button" data-share>${icon('share')}이메일</button>
+         <button class="btn btn-sm" type="button" data-sms>${icon('phone')}문자</button>
          <button class="btn btn-sm" type="button" data-copy>${icon('copy')}링크 복사</button>
          <button class="btn btn-sm btn-dark" type="button" data-open>${icon('file')}상세</button>`;
   return `
@@ -311,15 +313,29 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
 
   /* 사진 (카메라 촬영 + 앨범·파일 업로드 분리) */
   let photo = null;
+  let ocrSeq = 0;
   const cameraInput = q('#cameraInput');
   const uploadInput = q('#uploadInput');
   const photoArea = q('#photoArea');
 
+  /* 사용자가 직접 고친 칸은 AI 인식 결과로 덮어쓰지 않는다 */
+  ['#recipientName', '#recipientPhone', '#recipientEmail', '#driverName', '#driverPhone', '#driverVehicle', '#newSiteName', '#newSiteAddr', '#memo'].forEach((sel) => {
+    const el = q(sel);
+    if (el) el.addEventListener('input', () => { el.dataset.touched = '1'; });
+  });
+  ['#siteSel', '#clientSel', '#driverSel'].forEach((sel) => {
+    const el = q(sel);
+    if (el) el.addEventListener('change', () => { el.dataset.touched = '1'; });
+  });
+
   async function handlePhotoFile(file) {
     if (!file) return;
+    const seq = ++ocrSeq;
+    photo = null;
     photoArea.innerHTML = `<div class="photo-drop">${icon('refresh')}<span>사진을 압축하는 중…</span></div>`;
     try {
       const out = await compressImage(file);
+      if (seq !== ocrSeq) return;
       photo = {
         dataUrl: out.dataUrl, width: out.width, height: out.height,
         bytes: out.bytes, originalBytes: out.originalBytes,
@@ -328,13 +344,16 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
         <img src="${photo.dataUrl}" alt="송장 사진 미리보기" />
         <button class="x" type="button" id="photoRemove" aria-label="사진 삭제">${icon('x')}</button>
         <div class="meta"><span>${photo.width}×${photo.height}</span><span>원본 ${kb(photo.originalBytes)} → 압축 ${kb(photo.bytes)}</span></div>
-      </div>`;
+      </div>
+      <div id="ocrStatus" class="ocr-status" aria-live="polite"></div>`;
       photoArea.querySelector('#photoRemove').addEventListener('click', () => {
+        ocrSeq += 1;
         photo = null;
         cameraInput.value = '';
         uploadInput.value = '';
         renderPhotoDrop();
       });
+      runOcr(photo);
     } catch (err) {
       toast(err.message, 'err');
       renderPhotoDrop();
@@ -390,7 +409,7 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
 
   /* 품목 */
   const itemsBox = q('#items');
-  const recalc = () => {
+  const recalcTotal = () => {
     let total = 0;
     itemsBox.querySelectorAll('.item-row').forEach((row) => {
       const qty = Number(row.querySelector('[data-item="qty"]').value) || 0;
@@ -400,8 +419,9 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
     q('#totalText').textContent = won(total);
     return total;
   };
-  itemsBox.addEventListener('input', recalc);
+  itemsBox.addEventListener('input', () => { itemsBox.dataset.touched = '1'; recalcTotal(); });
   q('#addItem').addEventListener('click', () => {
+    itemsBox.dataset.touched = '1';
     itemsBox.insertAdjacentHTML('beforeend', itemRowTemplate());
     const rows = itemsBox.querySelectorAll('.item-row');
     rows[rows.length - 1].querySelector('[data-item="name"]').focus();
@@ -409,14 +429,108 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
   itemsBox.addEventListener('click', (e) => {
     const del = e.target.closest('[data-del-item]');
     if (!del) return;
+    itemsBox.dataset.touched = '1';
     const rows = itemsBox.querySelectorAll('.item-row');
     if (rows.length === 1) {
       rows[0].querySelectorAll('input').forEach((i) => { i.value = ''; });
     } else {
       del.closest('.item-row').remove();
     }
-    recalc();
+    recalcTotal();
   });
+
+  /* ---------- AI 자동 인식 (사진 → 빈 칸 자동 채움) ---------- */
+  function applyOcrResult(r) {
+    let filled = false;
+    const all = store.state;
+    const norm = (v) => String(v || '').replace(/\s+/g, '').toLowerCase();
+    const setField = (sel, value) => {
+      const el = q(sel);
+      const v = String(value || '').trim();
+      if (!el || !v || el.dataset.touched || el.value.trim()) return false;
+      el.value = v;
+      filled = true;
+      return true;
+    };
+
+    /* 현장 — 기존 현장과 이름이 같으면 그 현장, 없으면 새 현장 직접 입력으로 */
+    const siteName = String(r.siteName || '').trim();
+    if (siteName && !siteSel.dataset.touched) {
+      const match = all.sites.find((x) => norm(x.name) === norm(siteName));
+      siteSel.value = match ? match.id : '__new';
+      filled = true;
+      toggleNewSite();
+      if (siteSel.value === '__new') {
+        setField('#newSiteName', siteName);
+        if (r.siteAddress) setField('#newSiteAddr', r.siteAddress);
+      }
+    } else if (siteSel.value === '__new' && r.siteAddress) {
+      setField('#newSiteAddr', r.siteAddress);
+    }
+
+    /* 수취인 */
+    setField('#recipientName', r.recipientName);
+    setField('#recipientPhone', r.recipientPhone);
+    setField('#recipientEmail', r.recipientEmail);
+
+    /* 운송기사 */
+    setField('#driverName', r.driverName);
+    setField('#driverPhone', r.driverPhone);
+    setField('#driverVehicle', r.driverVehicle);
+
+    /* 품목 — 사용자가 아직 손대지 않았고 비어 있을 때만 인식 결과로 행을 채운다 */
+    const ocrItems = Array.isArray(r.items) ? r.items.filter((it) => it && String(it.name || '').trim()) : [];
+    if (ocrItems.length && !itemsBox.dataset.touched) {
+      const rows = Array.from(itemsBox.querySelectorAll('.item-row'));
+      const hasUserInput = rows.some((row) => Array.from(row.querySelectorAll('input')).some((el) => el.value.trim()));
+      if (!hasUserInput) {
+        itemsBox.innerHTML = ocrItems.map((it) => itemRowTemplate(
+          String(it.name || '').trim(),
+          Number(it.qty) > 0 ? String(it.qty) : '',
+          Number(it.price) > 0 ? String(Math.round(Number(it.price))) : '',
+        )).join('');
+        recalcTotal();
+        filled = true;
+      }
+    }
+
+    /* 전달 메모 */
+    setField('#memo', r.memo);
+    return filled;
+  }
+
+  async function runOcr(target) {
+    const seq = ocrSeq;
+    const statusEl = () => photoArea.querySelector('#ocrStatus');
+    const show = (cls, html) => {
+      const el = statusEl();
+      if (!el) return;
+      el.className = `ocr-status ${cls}`;
+      el.innerHTML = html;
+    };
+    const adapter = store.adapter;
+    if (!adapter || typeof adapter.ocrInvoice !== 'function') {
+      show('is-err', `${icon('alert')}<span>서버에 연결되지 않아 자동 인식을 건너뜁니다. 내용을 직접 입력해 주세요.</span>`);
+      return;
+    }
+    show('is-busy', `${icon('refresh')}<span>AI가 송장 내용을 자동 인식하는 중…</span>`);
+    try {
+      const result = await adapter.ocrInvoice(target.dataUrl);
+      if (seq !== ocrSeq || photo !== target) return;
+      const filled = applyOcrResult(result);
+      if (filled) {
+        show('is-done', `${icon('check')}<span>AI 자동 인식 완료 · 품목 ${result.items.length}개와 수취인·기사 정보를 채웠습니다. 내용을 확인해 주세요.</span>`);
+        toast('송장 내용을 자동으로 채웠습니다. 확인 후 등록을 눌러주세요.', 'ok');
+      } else {
+        show('is-err', `${icon('alert')}<span>사진에서 읽을 내용을 찾지 못했습니다. 직접 입력해 주세요.</span>`);
+      }
+    } catch (err) {
+      if (seq !== ocrSeq || photo !== target) return;
+      const detail = err && err.message ? ` (${esc(err.message)})` : '';
+      show('is-err', `${icon('alert')}<span>자동 인식에 실패했습니다. 내용을 직접 입력해 주세요.${detail}</span>`);
+      toast('자동 인식에 실패했습니다. 직접 입력해 주세요.', 'err');
+    }
+  }
 
   /* 저장 */
   q('#btnSaveInvoice').addEventListener('click', async () => {
@@ -528,8 +642,9 @@ export function openInvoiceDetail(ctx, id) {
           <input class="input" id="detailUrl" readonly value="${esc(url)}" />
           <button class="btn btn-sm" type="button" id="detailCopy">${icon('copy')}복사</button>
         </div>
-        <div class="row" style="margin-top:6px">
+        <div class="row wrap" style="margin-top:6px">
           <button class="btn btn-sm btn-primary" type="button" id="detailShare">${icon('share')}이메일로 보내기</button>
+          <button class="btn btn-sm" type="button" id="detailSms">${icon('phone')}문자 보내기</button>
           <a class="btn btn-sm" href="${esc(url)}" target="_blank" rel="noopener">${icon('right')}사인 화면 열기</a>
         </div>
       </div>
@@ -564,6 +679,7 @@ export function openInvoiceDetail(ctx, id) {
     if (ok) toast('사인 링크를 복사했습니다.', 'ok');
   });
   $q('#detailShare').addEventListener('click', () => { closeSheet(true); openSendSheet(findInvoice(inv.id) || inv); });
+  $q('#detailSms').addEventListener('click', () => { sendSms(findInvoice(inv.id) || inv); });
   $q('#detailUrl').addEventListener('focus', (e) => e.target.select());
   sheet.wrap.querySelectorAll('[data-status]').forEach((btn) => {
     btn.addEventListener('click', () => {

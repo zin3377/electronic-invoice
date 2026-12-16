@@ -31,6 +31,7 @@ npx wrangler pages deploy pages --project-name electronic-invoice-api --branch m
 |---|---|
 | `ADMIN_TOKEN` | 앱 공용 키 (`js/config.js` 의 `API_TOKEN` 과 같은 값) |
 | `ALLOWED_ORIGIN` | `https://zin3377.github.io` |
+| `GEMINI_API_KEY` | AI 송장 인식(`POST /api/ocr`)용 Gemini API 키 — 시크릿으로만 넣는다(코드·저장소 금지) |
 | `DB` (D1 바인딩) | `electronic-invoice` 데이터베이스 |
 
 > Workers 직접 배포(`wrangler deploy`)로 옮기려면 `worker/index.js` 를 `main` 으로 쓰고
@@ -55,6 +56,7 @@ npx wrangler pages deploy pages --project-name electronic-invoice-api --branch m
 | GET | `/api/state` | 앱 키 | 전체 상태 (사진·서명은 `/api/media/<id>` URL) |
 | PUT | `/api/state` | 앱 키 | 전체 상태 저장 — **서버가 기존 상태와 병합**(다른 기기 기록을 지우지 않음) |
 | POST | `/api/media` | 앱 키 | `{dataUrl, kind}` → `{id}` |
+| POST | `/api/ocr` | 앱 키 | `{dataUrl}` 또는 `{imageBase64, mimeType}` → Gemini로 송장 사진에서 `{siteName, siteAddress, recipientName, recipientPhone, recipientEmail, driverName, driverPhone, driverVehicle, items:[{name,qty,price}], memo}` 추출 |
 | GET | `/api/media/:id` | 없음 | 사진·서명 본문 (immutable 캐시) |
 | GET | `/api/invoice/:id?code=SIGN-XXXX` | 사인 코드 | 사인 화면용 단건 조회 |
 | POST | `/api/sign/:id` | 사인 코드 | 도착지 서명 제출 → 상태 `done` (다른 기기 상태를 건드리지 않음) |
@@ -62,6 +64,7 @@ npx wrangler pages deploy pages --project-name electronic-invoice-api --branch m
 | POST | `/api/location/:invoiceId` | 앱 키 | 기사 상차/도착 위치 1건 기록 |
 
 - 인증은 `Authorization: Bearer <ADMIN_TOKEN>`, CORS 는 `https://zin3377.github.io` 만 허용.
+- `POST /api/ocr` 는 `env.GEMINI_API_KEY` 로 `generativelanguage.googleapis.com` 을 호출한다(JSON 스키마 출력). 모델은 `gemini-3.1-flash-lite`(thinking 끔) → `gemini-3.8-flash`(thinking 끔) → `gemini-3.5-flash-lite` 순으로 시도하고, 혼잡(503)·시간 초과 때 다음 모델로 넘어간다. 2026-12 기준 `gemini-2.5-flash` 는 신규 사용자에게 열리지 않아 바꿨다. 응답은 정규화된 JSON(`ok:true` + 추출 필드).
 - 상태 병합 규칙: 항목별 `updatedAt`(이벤트는 `at`)이 더 최신인 쪽을 남기고, 삭제는 `tombstones`(`{kind,id,at}`)로 기록해 되살아나지 않게 합니다. 60일 지난 표시는 자동 정리.
 
 ## 4. 보안·운영 메모

@@ -10,10 +10,23 @@
  * 배포: wrangler d1 execute electronic-invoice --file=schema.sql --remote
  *       wrangler secret put ADMIN_TOKEN
  *       wrangler deploy
+ *
+ *  AI 송장 인식(POST /api/ocr)은 프로젝트 시크릿 GEMINI_API_KEY 를 쓴다(코드·저장소에 키를 넣지 않는다).
  */
 
 const CORS_METHODS = 'GET,POST,PUT,DELETE,OPTIONS';
 const CORS_HEADERS = 'content-type,authorization,x-site-code';
+
+// 2026-12 기준 gemini-2.5-flash 는 신규 사용자에게 제공되지 않는다("no longer available to new users").
+// 먼저 빠르고 안정적인 gemini-3.1-flash-lite(thinking 끔)로 인식하고,
+// 혼잡(503)·시간 초과 때는 gemini-3.8-flash → gemini-3.5-flash-lite 순으로 넘어간다.
+const OCR_MODELS = [
+  { model: 'gemini-3.1-flash-lite', thinking: 0, timeoutMs: 15000 },
+  { model: 'gemini-3.8-flash', thinking: 0, timeoutMs: 20000 },
+  { model: 'gemini-3.5-flash-lite', thinking: null, timeoutMs: 15000 },
+];
+const OCR_TOTAL_BUDGET_MS = 55000;
+const OCR_MAX_BASE64 = 8 * 1024 * 1024; // 약 6MB 이미지까지 (앱은 240KB 내외로 압축해 보냄)
 
 /** Cloudflare Pages(Functions/Advanced mode) 와 Workers 양쪽에서 쓰는 진입점 */
 export default {
@@ -168,6 +181,29 @@ async function handleApi(request, env) {
         return json({ ok: true, event: ev }, 200, cors);
       }
 
+      /* ---------- AI 송장 인식 (Gemini) ---------- */
+      if (request.method === 'POST' && path === '/api/ocr') {
+        if (!(await authorizeApp(env, request))) return json({ error: 'unauthorized' }, 401, cors);
+        const body = await request.json().catch(() => ({}));
+        let dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl : '';
+        if (!dataUrl && typeof body?.imageBase64 === 'string' && body.imageBase64) {
+          const mime = String(body.mimeType || 'image/jpeg').trim().toLowerCase();
+          const raw = body.imageBase64.replace(/^data:[^,]*,/, '');
+          dataUrl = `data:${mime};base64,${raw}`;
+        }
+        const image = parseImageDataUrl(dataUrl);
+        if (!image) return json({ error: 'image_required' }, 400, cors);
+        if (!image.mime.startsWith('image/')) return json({ error: 'unsupported_image_type' }, 400, cors);
+        if (image.data.length > OCR_MAX_BASE64) return json({ error: 'image_too_large' }, 413, cors);
+        if (!env.GEMINI_API_KEY) return json({ error: 'ocr_not_configured' }, 500, cors);
+        try {
+          const extracted = await recognizeInvoice(env.GEMINI_API_KEY, image.mime, image.data);
+          return json({ ok: true, ...extracted }, 200, cors);
+        } catch (err) {
+          return json({ error: 'ocr_failed', message: String((err && err.message) || err) }, 502, cors);
+        }
+      }
+
       /* ---------- 앱 전체 상태 ---------- */
       if (path === '/api/state' && request.method === 'GET') {
         if (!(await authorizeApp(env, request))) return json({ error: 'unauthorized' }, 401, cors);
@@ -221,6 +257,154 @@ async function saveMedia(env, dataUrl, kind = 'photo') {
     `INSERT OR IGNORE INTO media (id, kind, mime, bytes, data, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
   ).bind(id, kind === 'signature' ? 'signature' : 'photo', mime, Math.round(data.length * 0.75), data, new Date().toISOString()).run();
   return { id, mime, kind: kind === 'signature' ? 'signature' : 'photo', bytes: Math.round(data.length * 0.75) };
+}
+
+/* ============================ AI 송장 인식 (Gemini) ============================ */
+
+const OCR_PROMPT = `너는 한국 건설자재 납품 거래명세서·납품서·송장 사진에서 정보를 읽어 JSON으로 정리하는 도우미다.
+사진(휴대폰 스크린샷 안에 작게 들어 있는 문서 이미지 포함)에서 아래 항목을 찾아 정확히 추출하라.
+
+- siteName: 공급받는자(도착지)의 상호 또는 현장명. 예: "반달건설 현장A". 없으면 "".
+- siteAddress: 납품장소 또는 공급받는자 주소. 없으면 "".
+- recipientName: 공급받는자 담당자(수취인) 이름.
+- recipientPhone: 공급받는자·수취인 연락처.
+- recipientEmail: 수취인 이메일. 없으면 "".
+- driverName: 배송기사(운송기사) 이름. 없으면 "".
+- driverPhone: 배송기사 연락처. 없으면 "".
+- driverVehicle: 차량번호. 없으면 "".
+- items: 품목 표의 각 행을 순서대로. name 은 품목명과 규격을 자연스럽게 합친 이름(단위 열의 "포·㎥·본·장" 같은 단위는 넣지 않음), qty 는 수량(숫자만), price 는 단가(원, 숫자만; 쉼표·"원" 표기 제외).
+- memo: 송장번호·거래일자·납품일시·특이사항 등을 짧게 요약. 예: "송장번호 SAMPLE-20261216-001 · 거래일자 2026-12-16". 없으면 "".
+
+규칙:
+1. 문서에 "(가상)", "(샘플)", "SAMPLE" 같은 예시 표기가 이름·차량번호에 붙어 있으면 실제 값에서는 빼고 적는다. (예: "김철수(가상)" → "김철수", "12가 3456 (샘플)" → "12가 3456")
+2. 보이는 글자만 근거로 한다. 추측해서 값을 만들지 않는다. 확실하지 않으면 빈 문자열이나 0으로 둔다.
+3. 전화번호는 문서에 적힌 형식 그대로 쓴다. (예: 010-1234-5678)
+4. 단가가 없고 금액만 있으면 수량으로 나누어 단가를 구한다.
+5. 금액 단위는 원이다. 수량·단가는 숫자(정수 또는 소수)로만 적는다.`;
+
+const OCR_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    siteName: { type: 'STRING' },
+    siteAddress: { type: 'STRING' },
+    recipientName: { type: 'STRING' },
+    recipientPhone: { type: 'STRING' },
+    recipientEmail: { type: 'STRING' },
+    driverName: { type: 'STRING' },
+    driverPhone: { type: 'STRING' },
+    driverVehicle: { type: 'STRING' },
+    items: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' },
+          qty: { type: 'NUMBER' },
+          price: { type: 'NUMBER' },
+        },
+        required: ['name', 'qty', 'price'],
+      },
+    },
+    memo: { type: 'STRING' },
+  },
+  required: ['siteName', 'siteAddress', 'recipientName', 'recipientPhone', 'recipientEmail', 'driverName', 'driverPhone', 'driverVehicle', 'items', 'memo'],
+};
+
+function parseImageDataUrl(dataUrl) {
+  const m = /^data:([^;,]+);base64,(.*)$/s.exec(String(dataUrl || '').trim());
+  if (!m) return null;
+  const data = m[2].replace(/\s+/g, '');
+  if (!data) return null;
+  return { mime: m[1].trim().toLowerCase(), data };
+}
+
+async function recognizeInvoice(apiKey, mime, base64) {
+  const startedAt = Date.now();
+  let lastErr = null;
+  for (const { model, thinking, timeoutMs } of OCR_MODELS) {
+    if (Date.now() - startedAt > OCR_TOTAL_BUDGET_MS) break;
+    try {
+      return await callGeminiOcr(apiKey, model, thinking, timeoutMs, mime, base64);
+    } catch (err) {
+      lastErr = err;
+      // 모델 없음·혼잡·시간 초과·안전 필터 → 다음 모델로 넘어간다
+    }
+  }
+  throw lastErr || new Error('인식 모델을 호출하지 못했습니다.');
+}
+
+async function callGeminiOcr(apiKey, model, thinking, timeoutMs, mime, base64) {
+  const generationConfig = {
+    temperature: 0.1,
+    maxOutputTokens: 4096,
+    responseMimeType: 'application/json',
+    responseSchema: OCR_SCHEMA,
+  };
+  if (thinking !== null && thinking !== undefined) generationConfig.thinkingConfig = { thinkingBudget: thinking };
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+    signal: AbortSignal.timeout(timeoutMs),
+    body: JSON.stringify({
+      contents: [{
+        role: 'user',
+        parts: [
+          { text: OCR_PROMPT },
+          { inlineData: { mimeType: mime, data: base64 } },
+        ],
+      }],
+      generationConfig,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data?.error?.message || `gemini error (${res.status})`;
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const text = parts.map((p) => p?.text || '').join('').trim();
+  if (!text) throw new Error('인식 결과가 비어 있습니다(안전 필터 등).');
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    const m = /\{[\s\S]*\}/.exec(text);
+    if (!m) throw new Error('인식 결과를 해석하지 못했습니다.');
+    raw = JSON.parse(m[0]);
+  }
+  return normalizeOcr(raw);
+}
+
+function normalizeOcr(raw) {
+  const obj = (raw && typeof raw === 'object') ? raw : {};
+  const str = (v) => (v == null ? '' : String(v)).replace(/\s+/g, ' ').trim().slice(0, 300);
+  const num = (v) => {
+    if (typeof v === 'number' && Number.isFinite(v)) return v > 0 ? v : 0;
+    const n = Number(String(v ?? '').replace(/[^0-9.\-]/g, ''));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const items = (Array.isArray(obj.items) ? obj.items : [])
+    .map((it) => ({
+      name: str(it?.name),
+      qty: num(it?.qty),
+      price: num(it?.price),
+    }))
+    .filter((it) => it.name)
+    .slice(0, 80);
+  return {
+    siteName: str(obj.siteName),
+    siteAddress: str(obj.siteAddress),
+    recipientName: str(obj.recipientName),
+    recipientPhone: str(obj.recipientPhone),
+    recipientEmail: str(obj.recipientEmail),
+    driverName: str(obj.driverName),
+    driverPhone: str(obj.driverPhone),
+    driverVehicle: str(obj.driverVehicle),
+    items,
+    memo: str(obj.memo),
+  };
 }
 
 /* ============================ 상태 병합 ============================ */

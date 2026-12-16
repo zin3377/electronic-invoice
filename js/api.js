@@ -48,6 +48,7 @@ export class LocalAdapter {
  *  PUT  /api/state                전체 상태 저장 — 서버가 기존 상태와 병합한다
  *  POST /api/media                사진·서명 업로드 (base64) → { id }
  *  GET  /api/media/:id            사진·서명 본문
+ *  POST /api/ocr                  송장 사진 AI 인식 (Gemini) → 품목·수취인·기사·현장 JSON
  *  GET  /api/invoice/:id?code=    사인 화면용 단건 조회 (공개, 사인 코드 검증)
  *  POST /api/sign/:id             도착지 서명 제출 (공개, 사인 코드 검증)
  *  POST /api/sites/join           현장 참여 코드로 합류 → { site, invoices }
@@ -127,6 +128,12 @@ export class RemoteAdapter {
     return this.request('/api/media', { method: 'POST', body: { dataUrl, kind } });
   }
 
+  /** 송장 사진에서 현장·수취인·기사·품목을 AI로 읽는다 (worker 의 POST /api/ocr → Gemini) */
+  async ocrInvoice(dataUrl) {
+    const data = await this.request('/api/ocr', { method: 'POST', body: { dataUrl } });
+    return normalizeOcrResult(data);
+  }
+
   async fetchInvoice(id, code) {
     const res = await fetch(`${this.base}/api/invoice/${encodeURIComponent(id)}?code=${encodeURIComponent(code)}`);
     if (res.status === 404) return { error: 'notfound' };
@@ -153,6 +160,31 @@ export class RemoteAdapter {
 function idFromUrl(url) {
   const m = /\/api\/media\/([^/?#]+)/.exec(String(url || ''));
   return m ? decodeURIComponent(m[1]) : '';
+}
+
+/** 서버가 돌려준 인식 결과를 화면에서 쓰기 좋은 모양으로 한 번 더 정리한다 */
+export function normalizeOcrResult(data) {
+  const obj = (data && typeof data === 'object') ? data : {};
+  const str = (v) => (v == null ? '' : String(v)).trim();
+  const num = (v) => {
+    const n = Number(String(v ?? '').replace(/[^0-9.\-]/g, ''));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const items = (Array.isArray(obj.items) ? obj.items : [])
+    .map((it) => ({ name: str(it?.name), qty: num(it?.qty), price: num(it?.price) }))
+    .filter((it) => it.name);
+  return {
+    siteName: str(obj.siteName),
+    siteAddress: str(obj.siteAddress),
+    recipientName: str(obj.recipientName),
+    recipientPhone: str(obj.recipientPhone),
+    recipientEmail: str(obj.recipientEmail),
+    driverName: str(obj.driverName),
+    driverPhone: str(obj.driverPhone),
+    driverVehicle: str(obj.driverVehicle),
+    items,
+    memo: str(obj.memo),
+  };
 }
 
 export function createAdapter() {
