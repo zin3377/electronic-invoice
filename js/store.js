@@ -163,7 +163,7 @@ function seedState() {
         total: 320000,
         memo: '',
         photo: null, signCode: 'SIGN-9XZP',
-        signature: demoSignature(), signerName: '최과장', signMemo: '자재 이상 없음', signedAt: iso(11, 2, -1),
+        signature: demoSignature(), signerName: '최과장', signMemo: '자재 이상 없음',
       },
     ],
     events: [
