@@ -169,6 +169,285 @@ export function closeSheet(silent = false) {
 }
 export function isSheetOpen() { return !!activeSheet; }
 
+/* ---------- 사진 크게 보기(라이트박스) ---------- */
+let photoZoomReady = false;
+let activePhotoViewer = null;
+
+/** [data-photo-zoom] 요소(송장 사진 미리보기)를 누르면 전체 화면 확대 보기를 연다. */
+export function setupPhotoZoom() {
+  if (photoZoomReady || typeof document === 'undefined') return;
+  photoZoomReady = true;
+
+  const openFrom = (el) => {
+    const img = el && el.querySelector('img');
+    if (!img) return;
+    openPhotoViewer(img.currentSrc || img.src, img.alt || '송장 사진', el.dataset.photoZoom || '송장 사진 크게 보기');
+  };
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest && e.target.closest('[data-photo-zoom]');
+    if (!el || e.target.closest('button, a, input, label')) return;
+    openFrom(el);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const el = e.target.closest && e.target.closest('[data-photo-zoom]');
+    if (!el || e.target.closest('button, a, input, label')) return;
+    e.preventDefault();
+    openFrom(el);
+  });
+}
+
+/** 전체 화면 사진 확대 보기 — 핀치·휠·버튼 확대, 끌어서 이동, 두 번 탭 원복 */
+export function openPhotoViewer(src, alt = '송장 사진', title = '송장 사진 크게 보기') {
+  if (!src) return null;
+  if (activePhotoViewer) activePhotoViewer.close(true);
+
+  const MAX_SCALE = 6;
+  const prevOverflow = document.body.style.overflow;
+  const prevFocus = document.activeElement;
+  document.body.style.overflow = 'hidden';
+
+  const wrap = document.createElement('div');
+  wrap.className = 'photo-lightbox';
+  wrap.innerHTML = `
+    <div class="pl-top">
+      <div class="pl-title">${esc(title)}</div>
+      <button class="pl-close" type="button" aria-label="닫기">${icon('x')}</button>
+    </div>
+    <div class="pl-stage">
+      <img class="pl-img" src="${esc(src)}" alt="${esc(alt)}" draggable="false" />
+    </div>
+    <div class="pl-bar" role="group" aria-label="사진 확대 도구">
+      <button class="pl-tool" type="button" data-zoom-out aria-label="축소" disabled>−</button>
+      <button class="pl-pct" type="button" data-zoom-reset aria-label="원래 크기로 보기">100%</button>
+      <button class="pl-tool" type="button" data-zoom-in aria-label="확대">+</button>
+    </div>
+    <div class="pl-hint">핀치·휠·버튼으로 확대 · 두 번 탭하면 크기 전환</div>`;
+  document.body.appendChild(wrap);
+
+  const stage = wrap.querySelector('.pl-stage');
+  const img = wrap.querySelector('.pl-img');
+  const pct = wrap.querySelector('.pl-pct');
+  const zoomOutBtn = wrap.querySelector('[data-zoom-out]');
+  const zoomInBtn = wrap.querySelector('[data-zoom-in]');
+  const closeBtn = wrap.querySelector('.pl-close');
+
+  let scale = 1;
+  let tx = 0;
+  let ty = 0;
+  let drag = null;
+  let pinch = null;
+  let downAt = 0;
+  let downPt = null;
+  let moved = false;
+  let lastTap = null;
+  let lastTapAt = 0;
+  let closed = false;
+  const pointers = new Map();
+
+  const clamp = (min, max, v) => Math.min(max, Math.max(min, v));
+
+  function clampPan() {
+    if (scale <= 1.001) { tx = 0; ty = 0; return; }
+    const sw = stage.clientWidth;
+    const sh = stage.clientHeight;
+    const iw = img.clientWidth * scale;
+    const ih = img.clientHeight * scale;
+    const maxX = Math.max(0, (iw - sw) / 2);
+    const maxY = Math.max(0, (ih - sh) / 2);
+    tx = clamp(-maxX, maxX, tx);
+    ty = clamp(-maxY, maxY, ty);
+  }
+
+  function apply(animated = false) {
+    img.style.transition = animated ? 'transform .16s cubic-bezier(.2,.8,.2,1)' : 'none';
+    img.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+    pct.textContent = `${Math.round(scale * 100)}%`;
+    wrap.classList.toggle('is-zoomed', scale > 1.01);
+    zoomOutBtn.disabled = scale <= 1.001;
+    zoomInBtn.disabled = scale >= MAX_SCALE - 0.001;
+  }
+
+  function zoomTo(nextScale, clientX = null, clientY = null, animated = true) {
+    const next = clamp(1, MAX_SCALE, nextScale);
+    if (Math.abs(next - scale) < 0.001) return;
+    if (clientX != null && clientY != null) {
+      const rect = stage.getBoundingClientRect();
+      const px = clientX - (rect.left + rect.width / 2);
+      const py = clientY - (rect.top + rect.height / 2);
+      const ratio = next / scale;
+      tx = px - (px - tx) * ratio;
+      ty = py - (py - ty) * ratio;
+    } else {
+      const ratio = next / scale;
+      tx *= ratio;
+      ty *= ratio;
+    }
+    scale = next;
+    clampPan();
+    apply(animated);
+  }
+
+  function toggleZoom(clientX, clientY) {
+    if (scale > 1.01) {
+      scale = 1; tx = 0; ty = 0; apply(true);
+    } else {
+      zoomTo(2.5, clientX, clientY, true);
+    }
+  }
+
+  function pointerPair() {
+    const [a, b] = [...pointers.values()];
+    return {
+      dist: Math.hypot(a.x - b.x, a.y - b.y),
+      mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+    };
+  }
+
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    try { stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    img.style.transition = 'none';
+    if (pointers.size === 1) {
+      downAt = performance.now();
+      downPt = { x: e.clientX, y: e.clientY };
+      moved = false;
+      pinch = null;
+      drag = { x: e.clientX, y: e.clientY, tx, ty };
+    } else if (pointers.size === 2) {
+      const pair = pointerPair();
+      pinch = { dist: pair.dist, scale, tx, ty, mid: pair.mid };
+      drag = null;
+      moved = true;
+    }
+  });
+
+  stage.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size >= 2 && pinch) {
+      const pair = pointerPair();
+      if (pinch.dist > 0) {
+        scale = clamp(1, MAX_SCALE, pinch.scale * (pair.dist / pinch.dist));
+        tx = pinch.tx + (pair.mid.x - pinch.mid.x);
+        ty = pinch.ty + (pair.mid.y - pinch.mid.y);
+        clampPan();
+        apply(false);
+      }
+      moved = true;
+      return;
+    }
+    if (pointers.size === 1 && drag) {
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (Math.hypot(dx, dy) > 6) moved = true;
+      if (scale > 1.01) {
+        tx = drag.tx + dx;
+        ty = drag.ty + dy;
+        clampPan();
+        apply(false);
+      }
+    }
+  });
+
+  function endPointer(e, cancelled = false) {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.delete(e.pointerId);
+    try { stage.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    if (pointers.size === 1) {
+      const only = [...pointers.values()][0];
+      drag = { x: only.x, y: only.y, tx, ty };
+      pinch = null;
+      moved = true;
+      return;
+    }
+    if (pointers.size > 0) return;
+
+    const wasTap = !cancelled && !pinch && !moved && downPt
+      && Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y) < 10
+      && performance.now() - downAt < 500;
+    drag = null;
+    pinch = null;
+    if (!wasTap) return;
+    const now = performance.now();
+    if (lastTap && now - lastTapAt < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 28) {
+      lastTap = null;
+      lastTapAt = 0;
+      toggleZoom(e.clientX, e.clientY);
+    } else {
+      lastTap = { x: e.clientX, y: e.clientY };
+      lastTapAt = now;
+    }
+  }
+  stage.addEventListener('pointerup', (e) => endPointer(e, false));
+  stage.addEventListener('pointercancel', (e) => endPointer(e, true));
+  stage.addEventListener('dragstart', (e) => e.preventDefault());
+
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.22 : 1 / 1.22;
+    zoomTo(scale * factor, e.clientX, e.clientY, false);
+  }, { passive: false });
+
+  zoomInBtn.addEventListener('click', () => zoomTo(scale * 1.5, null, null, true));
+  zoomOutBtn.addEventListener('click', () => zoomTo(scale / 1.5, null, null, true));
+  pct.addEventListener('click', () => { scale = 1; tx = 0; ty = 0; apply(true); });
+  img.addEventListener('load', () => { clampPan(); apply(false); });
+
+  const onResize = () => { clampPan(); apply(false); };
+  window.addEventListener('resize', onResize);
+
+  function close(silent = false) {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('resize', onResize);
+    wrap.remove();
+    document.body.style.overflow = prevOverflow;
+    if (activePhotoViewer && activePhotoViewer.wrap === wrap) activePhotoViewer = null;
+    if (!silent && prevFocus && typeof prevFocus.focus === 'function') {
+      try { prevFocus.focus({ preventScroll: true }); } catch (err) { prevFocus.focus(); }
+    }
+  }
+
+  function onKey(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+      return;
+    }
+    if (e.key === '+' || e.key === '=') {
+      e.preventDefault(); e.stopPropagation(); zoomTo(scale * 1.3, null, null, true); return;
+    }
+    if (e.key === '-' || e.key === '_') {
+      e.preventDefault(); e.stopPropagation(); zoomTo(scale / 1.3, null, null, true); return;
+    }
+    if (e.key === '0') {
+      e.preventDefault(); e.stopPropagation(); scale = 1; tx = 0; ty = 0; apply(true); return;
+    }
+    if (e.key === 'Tab') {
+      const focusables = [...wrap.querySelectorAll('button:not([disabled])')];
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !wrap.contains(document.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !wrap.contains(document.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
+    }
+  }
+  document.addEventListener('keydown', onKey, true);
+  closeBtn.addEventListener('click', () => close());
+  closeBtn.focus({ preventScroll: true });
+
+  activePhotoViewer = { wrap, close };
+  return activePhotoViewer;
+}
+
 export function confirmDialog(message, { okText = '확인', danger = true } = {}) {
   return new Promise((resolve) => {
     const wrap = document.createElement('div');

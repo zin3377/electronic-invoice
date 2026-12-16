@@ -151,7 +151,10 @@ export function openReceiptPreview(id) {
     <div class="stack">
       <div class="row"><div class="grow"><div style="font-weight:800;font-size:17px">${esc(inv.no)}</div>
         <div class="small muted">${esc(fmtDateTime(inv.signedAt))} 인수 완료</div></div>${statusBadge(inv.status)}</div>
-      ${inv.photo?.dataUrl ? `<div class="photo-preview">${photoImg(inv.photo.dataUrl, '송장 사진')}</div>` : ''}
+      ${inv.photo?.dataUrl ? `<div class="photo-preview photo-preview--zoom" data-photo-zoom="송장 사진 크게 보기" role="button" tabindex="0" aria-label="송장 사진 크게 보기">
+        ${photoImg(inv.photo.dataUrl, '송장 사진')}
+        <span class="photo-zoom-hint">${icon('search')}크게 보기</span>
+      </div>` : ''}
       <dl class="kv">
         <dt>현장</dt><dd>${esc(inv.siteName || '-')}</dd>
         <dt>발송처</dt><dd>${esc(inv.sender?.company || '-')}</dd>

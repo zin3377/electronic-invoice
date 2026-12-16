@@ -1,7 +1,7 @@
 /* 도착지 비로그인 손가락 사인 화면 (?sign=<id>&code=<code>) */
 import { findInvoice, signInvoice, store } from '../store.js';
 import {
-  esc, icon, toast, won, num, fmtDateTime, fmtDate, openSheet, closeSheet, telHref, photoImg,
+  esc, icon, toast, won, num, fmtDateTime, fmtDate, telHref, photoImg,
 } from '../utils.js';
 
 export async function renderSign({ root, params }) {
@@ -81,7 +81,7 @@ export async function renderSign({ root, params }) {
           </table>
           <div class="sign-total"><span>합계</span><span>${won(inv.total)}</span></div>
 
-          ${inv.photo?.dataUrl ? `<div class="photo-preview" style="margin-top:14px">
+          ${inv.photo?.dataUrl ? `<div class="photo-preview photo-preview--zoom" style="margin-top:14px" data-photo-zoom="${esc(inv.no)} 송장 원본 크게 보기" role="button" tabindex="0" aria-label="${esc(inv.no)} 송장 원본 크게 보기">
             ${photoImg(inv.photo.dataUrl, '송장 원본 사진')}
             <div class="meta"><span>송장 원본 사진</span><span>탭하면 크게 보기</span></div>
           </div>` : ''}
@@ -130,14 +130,7 @@ export async function renderSign({ root, params }) {
     </div>
   `;
 
-  /* 사진 확대 */
-  const photoEl = root.querySelector('.photo-preview');
-  if (photoEl) {
-    photoEl.style.cursor = 'zoom-in';
-    photoEl.addEventListener('click', () => {
-      openSheet({ title: `${inv.no} 송장 원본`, body: photoImg(inv.photo.dataUrl, '송장 원본', 'style="width:100%;border-radius:10px"') });
-    });
-  }
+  /* 사진 확대는 공통 라이트박스(setupPhotoZoom)가 처리한다 */
 
   /* 서명 패드 */
   const canvas = root.querySelector('#sigCanvas');

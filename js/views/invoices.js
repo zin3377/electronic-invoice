@@ -346,7 +346,7 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
         dataUrl: out.dataUrl, width: out.width, height: out.height,
         bytes: out.bytes, originalBytes: out.originalBytes,
       };
-      photoArea.innerHTML = `<div class="photo-preview">
+      photoArea.innerHTML = `<div class="photo-preview photo-preview--upload" data-photo-zoom="송장 사진 크게 보기" role="button" tabindex="0" aria-label="송장 사진 크게 보기">
         <img src="${photo.dataUrl}" alt="송장 사진 미리보기" />
         <button class="x" type="button" id="photoRemove" aria-label="사진 삭제">${icon('x')}</button>
         <div class="meta"><span>${photo.width}×${photo.height}</span><span>원본 ${kb(photo.originalBytes)} → 압축 ${kb(photo.bytes)}</span></div>
@@ -646,7 +646,10 @@ export function openInvoiceDetail(ctx, id) {
         ${statusBadge(inv.status)}
       </div>
 
-      ${inv.photo?.dataUrl ? `<div class="photo-preview">${photoImg(inv.photo.dataUrl, '송장 사진')}</div>` : ''}
+      ${inv.photo?.dataUrl ? `<div class="photo-preview photo-preview--zoom" data-photo-zoom="송장 사진 크게 보기" role="button" tabindex="0" aria-label="송장 사진 크게 보기">
+        ${photoImg(inv.photo.dataUrl, '송장 사진')}
+        <span class="photo-zoom-hint">${icon('search')}크게 보기</span>
+      </div>` : ''}
 
       <dl class="kv">
         <dt>현장</dt><dd>${esc(inv.siteName || '-')}${inv.siteAddress ? `<br /><span class="muted tiny">${esc(inv.siteAddress)}</span>` : ''}</dd>

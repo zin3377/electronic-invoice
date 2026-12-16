@@ -1,5 +1,5 @@
 /* 앱 셸 · 라우터 · 부트 */
-import { $, esc, icon, toast } from './utils.js';
+import { $, esc, icon, toast, setupPhotoZoom } from './utils.js';
 import { APP_VERSION, API_MODE } from './config.js';
 import { initStore, store } from './store.js';
 import { renderInvoices } from './views/invoices.js';
@@ -137,6 +137,7 @@ function registerServiceWorker() {
 }
 
 async function boot() {
+  setupPhotoZoom();
   registerServiceWorker();
 
   // 사인 링크(?sign=) — 서버 모드에서는 전체 상태를 받지 않고 해당 송장만 받아온다

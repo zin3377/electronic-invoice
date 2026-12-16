@@ -1,5 +1,5 @@
 /* 앱 설정 — 백엔드 연결 시 API_MODE와 API_BASE_URL만 바꾸면 됩니다. */
-export const APP_VERSION = '1.2.3';
+export const APP_VERSION = '1.2.4';
 
 /**
  * 'local'  : 이 브라우저 localStorage (서버 없이 단독 사용)
