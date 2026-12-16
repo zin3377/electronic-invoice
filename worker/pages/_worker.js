@@ -27,7 +27,7 @@ const OCR_ATTEMPTS = [
   { model: 'gemini-3.1-flash-lite', thinking: 0, timeoutMs: 15000 },
   { model: 'gemini-3.8-flash', thinking: 0, timeoutMs: 18000 },
 ];
-const OCR_TOTAL_BUDGET_MS = 50000;
+const OCR_TOTAL_BUDGET_MS = 30000; // 전체 응답은 30초 안에 끝낸다(넘으면 오류 응답 → 화면이 직접 입력 안내)
 const OCR_MAX_BASE64 = 8 * 1024 * 1024; // 약 6MB 이미지까지 (앱은 240KB 내외로 압축해 보냄)
 
 /** Cloudflare Pages(Functions/Advanced mode) 와 Workers 양쪽에서 쓰는 진입점 */
@@ -329,12 +329,14 @@ async function recognizeInvoice(apiKey, mime, base64) {
   let lastErr = null;
   let collected = [];
   for (let i = 0; i < OCR_ATTEMPTS.length; i += 1) {
-    if (Date.now() - startedAt > OCR_TOTAL_BUDGET_MS) break;
-    const { model, thinking, timeoutMs } = OCR_ATTEMPTS[i];
+    const remaining = OCR_TOTAL_BUDGET_MS - (Date.now() - startedAt);
+    if (remaining < 1500) break;
+    const attempt = OCR_ATTEMPTS[i];
+    const timeoutMs = Math.min(attempt.timeoutMs, remaining);
     // 첫 모델은 3번 동시에 물어 필드별 다수결(합의)로 값을 정한다 — 가끔 한 번씩 생기는 오독을 걸러낸다
     const copies = i === 0 ? 3 : 1;
     const settled = await Promise.allSettled(
-      Array.from({ length: copies }, () => callGeminiOcr(apiKey, model, thinking, timeoutMs, mime, base64)),
+      Array.from({ length: copies }, () => callGeminiOcr(apiKey, attempt.model, attempt.thinking, timeoutMs, mime, base64)),
     );
     const ok = settled.filter((s) => s.status === 'fulfilled').map((s) => s.value);
     const failed = settled.filter((s) => s.status === 'rejected');
