@@ -218,21 +218,44 @@ export function wireAddressSearch(root) {
   });
 }
 
-/** 다음 우편번호 검색창을 시트 안에 띄운다. 스크립트가 없으면 직접 입력을 안내. */
+/** 다음 우편번호 검색창을 별도 레이어로 띄운다(열려 있던 입력 시트를 닫지 않음). 스크립트가 없으면 직접 입력을 안내. */
 export function openAddressSearch({ onSelect } = {}) {
-  const body = `<div class="stack">
-    <div class="note-box tiny">도로명·지번·건물명으로 검색해 주소를 고르면 입력칸에 그대로 들어갑니다.</div>
-    <div id="postcodeLayer" class="postcode-layer"></div>
-    <div id="postcodeFallback" class="note-box" style="display:none">
-      주소 검색 서비스(다음 우편번호)를 불러오지 못했습니다.<br />
-      인터넷 연결을 확인해 다시 시도하거나, 이 창을 닫고 <strong>주소를 직접 입력</strong>해 주세요.
-    </div>
-  </div>`;
-  const sheet = openSheet({ title: '주소 검색', body, wide: true });
-  const layer = sheet.wrap.querySelector('#postcodeLayer');
-  const fallback = sheet.wrap.querySelector('#postcodeFallback');
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-backdrop addr-backdrop';
+  wrap.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="주소 검색" style="max-width:760px">
+      <div class="sheet-head">
+        <h2 class="grow">주소 검색</h2>
+        <button class="sheet-close" type="button" aria-label="닫기">${icon('x')}</button>
+      </div>
+      <div class="sheet-body">
+        <div class="stack">
+          <div class="note-box tiny">도로명·지번·건물명으로 검색해 주소를 고르면 입력칸에 그대로 들어갑니다.</div>
+          <div class="postcode-layer"></div>
+          <div class="postcode-fallback note-box" style="display:none">
+            주소 검색 서비스(다음 우편번호)를 불러오지 못했습니다.<br />
+            인터넷 연결을 확인해 다시 시도하거나, 이 창을 닫고 <strong>주소를 직접 입력</strong>해 주세요.
+          </div>
+        </div>
+      </div>
+    </div>`;
+  const layer = wrap.querySelector('.postcode-layer');
+  const fallback = wrap.querySelector('.postcode-fallback');
+  const prevOverflow = document.body.style.overflow;
+  document.body.style.overflow = 'hidden';
+  $('#sheet-root').appendChild(wrap);
+
   let timer = null;
   let tries = 0;
+  const close = () => {
+    if (timer) clearInterval(timer);
+    wrap.remove();
+    document.body.style.overflow = isSheetOpen() ? 'hidden' : (prevOverflow || '');
+  };
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+  wrap.querySelector('.sheet-close').addEventListener('click', close);
+  const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };
+  document.addEventListener('keydown', onKey);
 
   const mount = () => {
     const daum = window.daum;
@@ -244,7 +267,8 @@ export function openAddressSearch({ onSelect } = {}) {
         oncomplete: (data) => {
           const base = data.roadAddress || data.jibunAddress || data.address || '';
           const extra = data.buildingName ? ` (${data.buildingName})` : '';
-          closeSheet(true);
+          close();
+          document.removeEventListener('keydown', onKey);
           onSelect?.(`${base}${extra}`.trim(), data);
         },
       }).embed(layer);
@@ -268,7 +292,7 @@ export function openAddressSearch({ onSelect } = {}) {
       }
     }, 300);
   }
-  return sheet;
+  return { close };
 }
 
 /* ---------- 클립보드 ---------- */
