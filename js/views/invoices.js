@@ -247,14 +247,9 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
     <form id="regForm" autocomplete="off" novalidate>
       <div class="form-section">
         <span class="label">송장 사진</span>
-        <input type="file" id="photoInput" class="sr-only" accept="image/*" capture="environment" />
-        <div id="photoArea">
-          <button class="photo-drop btn-block" type="button" id="photoPick" style="width:100%">
-            ${icon('camera')}
-            <span><strong style="color:var(--ink-2)">사진 촬영 · 선택</strong></span>
-            <span class="tiny">촬영하면 자동으로 리사이즈·압축해 저장합니다 (원본은 기기에만)</span>
-          </button>
-        </div>
+        <input type="file" id="cameraInput" class="sr-only" accept="image/*" capture="environment" />
+        <input type="file" id="uploadInput" class="sr-only" accept="image/*" />
+        <div id="photoArea"></div>
       </div>
 
       <div class="form-section">
@@ -314,13 +309,13 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
   wireAddressSearch(sheet.wrap);
   const q = (sel) => sheet.wrap.querySelector(sel);
 
-  /* 사진 */
+  /* 사진 (카메라 촬영 + 앨범·파일 업로드 분리) */
   let photo = null;
-  const fileInput = q('#photoInput');
+  const cameraInput = q('#cameraInput');
+  const uploadInput = q('#uploadInput');
   const photoArea = q('#photoArea');
-  q('#photoPick').addEventListener('click', () => fileInput.click());
-  fileInput.addEventListener('change', async () => {
-    const file = fileInput.files && fileInput.files[0];
+
+  async function handlePhotoFile(file) {
     if (!file) return;
     photoArea.innerHTML = `<div class="photo-drop">${icon('refresh')}<span>사진을 압축하는 중…</span></div>`;
     try {
@@ -336,20 +331,36 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
       </div>`;
       photoArea.querySelector('#photoRemove').addEventListener('click', () => {
         photo = null;
-        fileInput.value = '';
+        cameraInput.value = '';
+        uploadInput.value = '';
         renderPhotoDrop();
       });
     } catch (err) {
       toast(err.message, 'err');
       renderPhotoDrop();
     }
-  });
-  function renderPhotoDrop() {
-    photoArea.innerHTML = `<button class="photo-drop btn-block" type="button" id="photoPick" style="width:100%">
-      ${icon('camera')}<span><strong style="color:var(--ink-2)">사진 촬영 · 선택</strong></span>
-      <span class="tiny">촬영하면 자동으로 리사이즈·압축해 저장합니다</span></button>`;
-    photoArea.querySelector('#photoPick').addEventListener('click', () => fileInput.click());
   }
+
+  function renderPhotoDrop() {
+    photoArea.innerHTML = `
+      <div class="row" style="gap:8px">
+        <button class="photo-drop grow" type="button" id="photoCamera" style="flex:1;min-height:92px">
+          ${icon('camera')}
+          <span><strong style="color:var(--ink-2)">카메라 촬영</strong></span>
+        </button>
+        <button class="photo-drop grow" type="button" id="photoUpload" style="flex:1;min-height:92px">
+          ${icon('upload')}
+          <span><strong style="color:var(--ink-2)">앨범·파일 업로드</strong></span>
+        </button>
+      </div>
+      <div class="tiny muted" style="margin-top:6px">사진을 올리면 자동으로 리사이즈·압축해 저장합니다.</div>`;
+    photoArea.querySelector('#photoCamera').addEventListener('click', () => cameraInput.click());
+    photoArea.querySelector('#photoUpload').addEventListener('click', () => uploadInput.click());
+  }
+
+  cameraInput.addEventListener('change', () => handlePhotoFile(cameraInput.files && cameraInput.files[0]));
+  uploadInput.addEventListener('change', () => handlePhotoFile(uploadInput.files && uploadInput.files[0]));
+  renderPhotoDrop();
 
   /* 현장 */
   const siteSel = q('#siteSel');
