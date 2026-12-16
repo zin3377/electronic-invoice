@@ -2,6 +2,7 @@
 import { API_MODE, API_BASE_URL } from './config.js';
 
 const STORAGE_KEY = 'electronic-invoice.state.v1';
+export { STORAGE_KEY };
 
 export class LocalAdapter {
   constructor(key = STORAGE_KEY) {

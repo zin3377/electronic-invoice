@@ -557,3 +557,50 @@ h1, h2, h3, h4, p { margin: 0; }
   .print-sheet .ps-signbox img { max-height: 18mm; }
   .print-sheet .ps-foot { margin-top: 8px; padding-top: 6px; font-size: 8pt; }
 }
+
+/* ---------- 홈 화면 추가(PWA 설치) 배너 ---------- */
+.install-banner {
+  position: fixed; left: 50%; transform: translateX(-50%) translateY(12px);
+  bottom: calc(78px + env(safe-area-inset-bottom)); z-index: 70;
+  width: min(560px, calc(100vw - 24px));
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 10px 10px 12px; border-radius: 16px;
+  background: var(--navy); color: #fff;
+  box-shadow: 0 12px 30px -12px rgba(11, 31, 58, .55), 0 2px 8px rgba(11, 31, 58, .18);
+  opacity: 0; transition: opacity .2s ease, transform .2s ease;
+}
+.install-banner.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.install-banner .ib-icon {
+  width: 38px; height: 38px; flex: 0 0 auto; border-radius: 12px;
+  display: grid; place-items: center; font-size: 20px; background: rgba(255,255,255,.14);
+}
+.install-banner .ib-main {
+  flex: 1; min-width: 0; text-align: left; background: none; border: 0; color: #fff;
+  display: flex; flex-direction: column; gap: 2px; padding: 0; cursor: pointer;
+}
+.install-banner .ib-main strong { font-size: 14px; font-weight: 800; letter-spacing: -.01em; }
+.install-banner .ib-main span { font-size: 11.5px; color: rgba(255,255,255,.72); }
+.install-banner .ib-close {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 9px; border: 0; cursor: pointer;
+  background: rgba(255,255,255,.12); color: #fff; display: grid; place-items: center;
+}
+.install-banner .ib-close svg { width: 15px; height: 15px; }
+@media (min-width: 900px) {
+  .install-banner { left: auto; right: 24px; bottom: 24px; transform: translateY(12px); }
+  .install-banner.show { transform: translateY(0); }
+}
+
+/* 홈 화면 추가 안내 시트 */
+.install-guide .ib-hero {
+  width: 54px; height: 54px; border-radius: 16px; background: var(--brand-soft); color: var(--brand);
+  display: grid; place-items: center; margin-bottom: 12px;
+}
+.install-guide .ib-hero svg { width: 26px; height: 26px; }
+.install-steps { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.install-steps li { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; color: var(--ink-2); line-height: 1.5; }
+.install-steps .step-no {
+  flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; background: var(--navy); color: #fff;
+  font-size: 11.5px; font-weight: 800; display: grid; place-items: center; margin-top: 1px;
+}
+
+@media print { .install-banner { display: none !important; } }

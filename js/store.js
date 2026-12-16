@@ -1,5 +1,5 @@
 /* 데이터 계층 — 상태·시드·변경·저장 (localStorage 어댑터) */
-import { createAdapter } from './api.js';
+import { createAdapter, STORAGE_KEY } from './api.js';
 import { uid } from './utils.js';
 
 export const STATUS = {
@@ -24,6 +24,7 @@ const listeners = new Set();
 let state = null;
 let ready = false;
 let saveTimer = null;
+let dirty = false;
 
 export const store = {
   get ready() { return ready; },
@@ -178,7 +179,10 @@ function seedState() {
 export function persistNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
-  return adapter.save(state).catch((err) => {
+  if (!ready) return Promise.resolve();
+  return adapter.save(state).then(() => {
+    dirty = false;
+  }).catch((err) => {
     console.error('[store] 저장 실패', err);
     emitError(err.message || '저장에 실패했습니다.');
   });
@@ -186,14 +190,41 @@ export function persistNow() {
 
 function commit({ silent = false } = {}) {
   if (!ready) return;
+  dirty = true;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { persistNow(); }, 120);
   if (!silent) store.notify();
 }
 
-window.addEventListener('pagehide', () => { if (ready) persistNow(); });
+/* 다른 탭(사인 링크 등)이 저장한 최신 상태를 반영 — 이 탭이 저장할 것이 없을 때만 */
+async function adoptExternalState() {
+  if (!ready || dirty) return;
+  if (new URLSearchParams(location.search).get('sign')) return;
+  let next = null;
+  try {
+    next = normalize(await adapter.load());
+  } catch (err) {
+    return;
+  }
+  if (!next) return;
+  try {
+    if (JSON.stringify(next) === JSON.stringify(state)) return;
+  } catch (err) {
+    /* 비교 실패 시 그대로 반영 */
+  }
+  state = next;
+  store.notify();
+}
+
+window.addEventListener('storage', (e) => {
+  if (!e.key || e.key === STORAGE_KEY) adoptExternalState();
+});
+
+window.addEventListener('pagehide', () => { if (ready && dirty) persistNow(); });
 document.addEventListener('visibilitychange', () => {
-  if (ready && document.visibilityState === 'hidden') persistNow();
+  if (!ready) return;
+  if (document.visibilityState === 'hidden') { if (dirty) persistNow(); }
+  else adoptExternalState();
 });
 
 /* ---------------- 조회 ---------------- */

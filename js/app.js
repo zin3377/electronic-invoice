@@ -9,6 +9,7 @@ import { renderReceipts } from './views/receipts.js';
 import { renderSettings } from './views/settings.js';
 import { renderSign } from './views/sign.js';
 import { renderPrint } from './views/print.js';
+import { setupInstallPrompt, hideBanner } from './install.js';
 
 const TABS = [
   { key: 'invoices', label: '송장', icon: 'truck', render: renderInvoices },
@@ -116,7 +117,17 @@ function bootShell() {
   render();
 }
 
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch((err) => {
+      console.warn('[sw] 서비스 워커 등록 실패', err);
+    });
+  });
+}
+
 async function boot() {
+  registerServiceWorker();
   try {
     await initStore();
   } catch (err) {
@@ -125,12 +136,14 @@ async function boot() {
   }
   const params = new URLSearchParams(location.search);
   if (params.get('sign')) {
+    hideBanner(); // 도착지 사인 화면에는 홈 화면 추가 배너를 띄우지 않음
     await renderSign({ root: $('#app'), params });
     window.addEventListener('store-error', (e) => toast(e.detail?.message || '저장에 실패했습니다.', 'err'));
     return;
   }
   const { seg } = parseRoute();
   bootShell();
+  setupInstallPrompt();
 }
 
 boot();
