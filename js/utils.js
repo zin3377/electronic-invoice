@@ -9,6 +9,13 @@ export function esc(value) {
   }[c]));
 }
 
+export const SAMPLE_PHOTO_URL = 'assets/sample-invoice.svg';
+/** 송장 사진 — 원본 주소가 깨져도(만료·AccessDenied 등) 저장소 내 샘플 이미지로 대체한다 */
+export function photoImg(src, alt, attrs = '') {
+  const url = src || SAMPLE_PHOTO_URL;
+  return `<img src="${esc(url)}" alt="${esc(alt)}" ${attrs} onerror="this.onerror=null;this.src='${SAMPLE_PHOTO_URL}'" />`;
+}
+
 export function uid(prefix = 'id') {
   const rnd = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now().toString(36)}${rnd}`;

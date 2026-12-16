@@ -1,7 +1,7 @@
 /* 현장(그룹) — 현장 개설·멤버 관리·현장별 송장 */
 import {
   store, ROLE, addSite, updateSite, deleteSite, addSiteMember, updateSiteMember,
-  removeSiteMember, findSite, joinSiteByCode, updateProfile,
+  removeSiteMember, findSite, joinSiteByCode, updateProfile, joinedSiteIds,
 } from '../store.js';
 import { esc, icon, toast, openSheet, closeSheet, confirmDialog, fmtDate, won, copyText, addressFieldHtml, wireAddressSearch } from '../utils.js';
 import { statusBadge, driverText } from '../ui.js';
@@ -19,7 +19,7 @@ function renderSiteList(ctx) {
   const sites = store.state.sites;
   root.innerHTML = `
     <div class="page-head">
-      <div class="grow"><h1>현장</h1><p>현장마다 출발지 · 운송기사 · 도착지를 묶어 관리</p></div>
+      <div class="grow"><h1>현장</h1><p>전체 ${sites.length}곳 · 참여한 현장 ${joinedSiteIds().length}곳</p></div>
       <button class="btn" type="button" id="btnJoinSite">${icon('users')}현장 참여</button>
       <button class="btn btn-primary" type="button" id="btnNewSite">${icon('plus')}현장 개설</button>
     </div>

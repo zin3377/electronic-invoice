@@ -1,7 +1,7 @@
 /* 설정 — 회사 정보·자주 쓰는 기사/거래처·데이터 백업·저장 방식 */
 import {
   store, updateCompany, addDriver, updateDriver, deleteDriver, addClient, updateClient, deleteClient,
-  exportStateJSON, importStateJSON, resetAll, storageUsage, updateProfile, ROLE,
+  exportStateJSON, importStateJSON, resetAll, storageUsage, updateProfile, ROLE, joinedSiteIds,
 } from '../store.js';
 import { APP_VERSION, API_MODE } from '../config.js';
 import {
@@ -36,7 +36,7 @@ export async function renderSettings(ctx) {
           </div>
           <button class="btn btn-primary" type="button" id="saveProfile">${icon('check')}내 정보 저장</button>
           <div class="tiny muted">이름을 등록하면 홈에서 내게 배정된 송장만 골라 보고, 기사는 [출발/도착], 도착지는 [사인하기]를 바로 누를 수 있습니다.</div>
-          <div class="tiny muted">참여한 현장: ${(s.profile?.joinedSites || []).length}곳</div>
+          <div class="tiny muted">참여한 현장: ${joinedSiteIds().length}곳 (전체 현장 ${s.sites.length}곳)</div>
         </div>
       </div>
 

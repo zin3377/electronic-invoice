@@ -5,7 +5,7 @@ GitHub Pages 정적 배포 + 브라우저 `localStorage`로 무료 운영되며,
 
 - **앱 주소**: https://zin3377.github.io/electronic-invoice/
 - **모바일 우선**(갤럭시·아이폰·PC), 도착지는 링크만 열면 됩니다.
-- 유료 OCR·알림톡 없이 동작합니다.
+- 유료 OCR·알림톡 없이 동작합니다. 등록 창 **[AI 송장 자동 인식]** 버튼으로 사진을 읽어 품목·금액·수취인·기사 빈 칸을 채우며, 서버 인식이 안 되면 기기 내 무료 OCR(Tesseract.js)로 이어집니다. 실패하면 직접 입력 안내가 뜹니다.
 
 ## 홈 화면에 앱 추가 (PWA)
 - `manifest.webmanifest` + `sw.js`(서비스 워커) 로 설치형 앱(PWA)으로 동작합니다. 서비스 워커는 **network-first** 라 새 배포가 바로 반영되고, 네트워크가 없을 때만 캐시로 엽니다.
@@ -37,7 +37,7 @@ GitHub Pages 정적 배포 + 브라우저 `localStorage`로 무료 운영되며,
 ## 이메일 발송 중심
 - `[이메일로 보내기]` → 받는 사람·제목(현장명·송장번호)·본문(품목·합계·기사 정보·**실제 사인 링크 URL**)이 채워진 `mailto:` 를 안전하게 엽니다.
 - 메일 앱이 없어도 `[사인 링크 복사]` · `[메일 내용 복사]` 로 Gmail·네이버 메일 등에 붙여넣어 보낼 수 있습니다.
-- `sms:`(문자 앱) 자동 열기는 화면 깨짐 위험 때문에 사용하지 않습니다.
+- 카드·상세 **[문자]** 버튼은 무료 `sms:` 링크로 문자 앱을 열고 같은 내용을 복사합니다(실제 발송은 사용자가 문자 앱에서 누릅니다).
 
 ## 뮤즈 프로토타입 결함 개선
 - 새로고침해도 데이터·사진·서명 유지(localStorage 영속화)
@@ -55,7 +55,9 @@ js/app.js           라우터·셸
 js/config.js        API_MODE(local|remote), API_BASE_URL
 js/store.js         상태·시드·변경·영속화
 js/api.js           LocalAdapter ↔ RemoteAdapter 교체 지점
-js/ui.js            상태 배지·사인 링크·이메일 시트
+js/ui.js            상태 배지·사인 링크·이메일/문자 시트
+js/ocr.js           기기 내 무료 OCR(Tesseract.js) 폴백·결과 파싱
+assets/             샘플 송장 이미지(사진 주소가 깨져도 대체 표시)
 js/views/*.js       송장·현장·위치·인수증·설정·사인·인쇄
 worker/             Cloudflare Workers + D1 + R2 스키마·엔드포인트 초안
 ```

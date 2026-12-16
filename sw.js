@@ -1,5 +1,5 @@
 /* 서비스 워커 — 홈 화면 추가(설치) + 오프라인 열람용. network-first 라서 새 배포가 바로 반영됩니다. */
-const CACHE = 'electronic-invoice-v1.2.2';
+const CACHE = 'electronic-invoice-v1.2.3';
 
 self.addEventListener('install', (event) => {
   // 설치 단계에서는 캐시를 미리 받지 않고 바로 활성화한다(설치 지연·실패 방지).

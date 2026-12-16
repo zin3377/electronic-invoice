@@ -1,7 +1,7 @@
 /* 인수증 보관 — 서명 완료 건 검색·출력·정산 내보내기 */
 import { store } from '../store.js';
 import {
-  esc, icon, toast, openSheet, closeSheet, won, num, fmtDate, fmtDateTime, downloadText, todayInput,
+  esc, icon, toast, openSheet, closeSheet, won, num, fmtDate, fmtDateTime, downloadText, todayInput, photoImg,
 } from '../utils.js';
 import { statusBadge, driverText } from '../ui.js';
 
@@ -91,9 +91,9 @@ export async function renderReceipts(ctx) {
       </div>
       <div class="divider"></div>
       <div class="summary-bar">
-        <div><div class="k">인수증</div><div class="v">${num(list.length)}건</div></div>
-        <div style="width:1px;height:30px;background:rgba(255,255,255,.18)"></div>
-        <div><div class="k">합계 금액</div><div class="v">${won(total)}</div></div>
+        <div class="summary-item"><div class="k">인수증</div><div class="v">${num(list.length)}건</div></div>
+        <div class="summary-divider"></div>
+        <div class="summary-item"><div class="k">합계 금액</div><div class="v">${won(total)}</div></div>
         <div class="grow"></div>
         <button class="btn btn-sm" type="button" id="csvBtn" style="background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.25);color:#fff">${icon('download')}CSV</button>
         <button class="btn btn-sm" type="button" id="printAllBtn" style="background:#fff;border-color:#fff;color:var(--navy)">${icon('printer')}일괄 인쇄</button>
@@ -151,7 +151,7 @@ export function openReceiptPreview(id) {
     <div class="stack">
       <div class="row"><div class="grow"><div style="font-weight:800;font-size:17px">${esc(inv.no)}</div>
         <div class="small muted">${esc(fmtDateTime(inv.signedAt))} 인수 완료</div></div>${statusBadge(inv.status)}</div>
-      ${inv.photo?.dataUrl ? `<div class="photo-preview"><img src="${inv.photo.dataUrl}" alt="송장 사진" /></div>` : ''}
+      ${inv.photo?.dataUrl ? `<div class="photo-preview">${photoImg(inv.photo.dataUrl, '송장 사진')}</div>` : ''}
       <dl class="kv">
         <dt>현장</dt><dd>${esc(inv.siteName || '-')}</dd>
         <dt>발송처</dt><dd>${esc(inv.sender?.company || '-')}</dd>

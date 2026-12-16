@@ -1,6 +1,6 @@
 /* 인수증 인쇄 / PDF — 화면에서도 확인 가능한 A4 시트 */
 import { store, findInvoice } from '../store.js';
-import { esc, icon, won, num, fmtDate, fmtDateTime } from '../utils.js';
+import { esc, icon, won, num, fmtDate, fmtDateTime, photoImg } from '../utils.js';
 import { driverText } from '../ui.js';
 
 export async function renderPrint(ctx) {
@@ -45,7 +45,7 @@ function sheetHTML(inv) {
       <td style="text-align:right">${num(it.qty * it.unitPrice)}</td>
     </tr>`).join('');
   const photo = inv.photo?.dataUrl
-    ? `<img src="${inv.photo.dataUrl}" alt="송장 원본 사진" />`
+    ? photoImg(inv.photo.dataUrl, '송장 원본 사진')
     : `<div class="muted tiny" style="padding:30px 0">송장 사진 없음</div>`;
   const sig = inv.signature
     ? `<img src="${inv.signature}" alt="도착지 서명" />`

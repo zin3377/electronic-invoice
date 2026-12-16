@@ -1,7 +1,7 @@
 /* 도착지 비로그인 손가락 사인 화면 (?sign=<id>&code=<code>) */
 import { findInvoice, signInvoice, store } from '../store.js';
 import {
-  esc, icon, toast, won, num, fmtDateTime, fmtDate, openSheet, closeSheet, telHref,
+  esc, icon, toast, won, num, fmtDateTime, fmtDate, openSheet, closeSheet, telHref, photoImg,
 } from '../utils.js';
 
 export async function renderSign({ root, params }) {
@@ -82,7 +82,7 @@ export async function renderSign({ root, params }) {
           <div class="sign-total"><span>합계</span><span>${won(inv.total)}</span></div>
 
           ${inv.photo?.dataUrl ? `<div class="photo-preview" style="margin-top:14px">
-            <img src="${inv.photo.dataUrl}" alt="송장 원본 사진" />
+            ${photoImg(inv.photo.dataUrl, '송장 원본 사진')}
             <div class="meta"><span>송장 원본 사진</span><span>탭하면 크게 보기</span></div>
           </div>` : ''}
 
@@ -135,7 +135,7 @@ export async function renderSign({ root, params }) {
   if (photoEl) {
     photoEl.style.cursor = 'zoom-in';
     photoEl.addEventListener('click', () => {
-      openSheet({ title: `${inv.no} 송장 원본`, body: `<img src="${inv.photo.dataUrl}" alt="송장 원본" style="width:100%;border-radius:10px" />` });
+      openSheet({ title: `${inv.no} 송장 원본`, body: photoImg(inv.photo.dataUrl, '송장 원본', 'style="width:100%;border-radius:10px"') });
     });
   }
 

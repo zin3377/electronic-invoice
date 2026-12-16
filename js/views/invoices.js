@@ -1,13 +1,14 @@
 /* 송장(홈) — 목록·필터·등록·상세 */
 import {
   STATUS, store, addInvoice, addSite, addDriver, updateDriver, deleteInvoice,
-  findInvoice, setInvoiceStatus, updateProfile, addClient,
+  findInvoice, setInvoiceStatus, updateProfile, addClient, joinedSiteIds,
 } from '../store.js';
 import {
   esc, icon, toast, openSheet, closeSheet, confirmDialog, compressImage, kb, won, num,
-  fmtDate, fmtDateTime, addressFieldHtml, wireAddressSearch, prepareOcrImage,
+  fmtDate, fmtDateTime, addressFieldHtml, wireAddressSearch, prepareOcrImage, photoImg,
 } from '../utils.js';
 import { captureLocationEvent } from './location.js';
+import { recognizeInvoiceOnDevice } from '../ocr.js';
 import {
   statusBadge, driverText, openSendSheet, signUrl, openSignCodeSheet, copySignLink, sendSms,
 } from '../ui.js';
@@ -17,8 +18,9 @@ const ui = { filter: 'all', q: '' };
 export async function renderInvoices(ctx) {
   const { root } = ctx;
   const s = store.state;
-  const counts = { all: s.invoices.length, sent: 0, moving: 0, waiting: 0, done: 0 };
-  s.invoices.forEach((inv) => { if (counts[inv.status] !== undefined) counts[inv.status] += 1; });
+  const visibleInvoices = s.invoices.filter(matchesRoleInvoice);
+  const counts = { all: visibleInvoices.length, sent: 0, moving: 0, waiting: 0, done: 0 };
+  visibleInvoices.forEach((inv) => { if (counts[inv.status] !== undefined) counts[inv.status] += 1; });
 
   root.innerHTML = `
     <div class="page-head">
@@ -28,6 +30,7 @@ export async function renderInvoices(ctx) {
       </div>
     </div>
 
+    ${roleSwitcher()}
     <div class="stats" role="tablist" aria-label="상태 필터">
       ${statCard('all', '전체', counts.all, ui.filter === 'all')}
       ${statCard('sent', '발송', counts.sent, ui.filter === 'sent', 'sent')}
@@ -50,9 +53,11 @@ export async function renderInvoices(ctx) {
   `;
 
   const list = root.querySelector('#invList');
-  list.innerHTML = s.invoices.length
-    ? s.invoices.map(invoiceCard).join('')
-    : emptyState();
+  list.innerHTML = visibleInvoices.length
+    ? visibleInvoices.map(invoiceCard).join('')
+    : (s.invoices.length
+      ? `<div class="empty"><div class="ico">${icon('search')}</div><h3>내 역할에 배정된 송장이 없습니다</h3><p>위 역할에서 전체를 선택하거나 설정에서 내 이름을 확인해 주세요.</p></div>`
+      : emptyState());
 
   const apply = () => applyFilter(root);
   apply();
@@ -118,7 +123,7 @@ export function roleSwitcher() {
   const role = p.role || 'all';
   const hint = {
     all: '전체 송장을 봅니다.',
-    origin: p.joinedSites?.length ? `참여한 현장 ${p.joinedSites.length}곳의 송장을 봅니다.` : '참여한 현장이 없어 전체 송장을 봅니다.',
+    origin: joinedSiteIds().length ? `참여한 현장 ${joinedSiteIds().length}곳의 송장을 봅니다.` : '참여한 현장이 없어 전체 송장을 봅니다.',
     driver: p.name ? `${p.name} 기사에게 배정된 송장만 봅니다.` : '설정에서 내 이름을 등록하면 내 송장만 골라 볼 수 있습니다.',
     dest: p.name ? `${p.name} 님 앞으로 온 송장만 봅니다.` : '설정에서 내 이름·이메일을 등록하면 내 송장만 골라 볼 수 있습니다.',
   }[role];
@@ -130,16 +135,16 @@ export function roleSwitcher() {
 }
 const ROLE_LABEL = { all: '전체', origin: '출발지', driver: '운송기사', dest: '도착지' };
 
-function matchesRole(el) {
+function matchesRoleInvoice(inv) {
   const p = store.state.profile || { role: 'all' };
   const role = p.role || 'all';
   if (role === 'all') return true;
-  const joined = p.joinedSites || [];
-  if (role === 'origin') return joined.length ? joined.includes(el.dataset.site) : true;
-  if (role === 'driver') return p.name ? el.dataset.driver === p.name : true;
+  const joined = joinedSiteIds();
+  if (role === 'origin') return joined.length ? joined.includes(inv.siteId || '') : true;
+  if (role === 'driver') return p.name ? (inv.driver?.name || '') === p.name : true;
   if (role === 'dest') {
     if (!p.name && !p.email) return true;
-    return (p.name && el.dataset.recipient === p.name) || (p.email && el.dataset.email === p.email);
+    return (p.name && (inv.recipient?.name || '') === p.name) || (p.email && (inv.recipient?.email || '') === p.email);
   }
   return true;
 }
@@ -155,7 +160,7 @@ function invoiceCard(inv) {
     ...(inv.items || []).map((it) => it.name),
   ].filter(Boolean).join(' ').toLowerCase();
   const thumb = inv.photo?.dataUrl
-    ? `<img src="${inv.photo.dataUrl}" alt="${esc(inv.no)} 송장 사진" loading="lazy" />`
+    ? photoImg(inv.photo.dataUrl, `${inv.no} 송장 사진`, 'loading="lazy"')
     : icon('image');
   const driver = driverText(inv.driver);
   const role = store.state.profile?.role || 'all';
@@ -204,12 +209,13 @@ function emptyState() {
 }
 
 function applyFilter(root) {
-  const q = ui.q.trim().toLowerCase();
+  const normSearch = (v) => String(v || '').toLowerCase().replace(/[\s-]/g, '');
+  const q = normSearch(ui.q);
   let shown = 0;
   root.querySelectorAll('.inv').forEach((el) => {
     const okStatus = ui.filter === 'all' || el.dataset.status === ui.filter;
-    const okQ = !q || (el.dataset.search || '').includes(q);
-    const show = okStatus && okQ && matchesRole(el);
+    const okQ = !q || normSearch(el.dataset.search || '').includes(q);
+    const show = okStatus && okQ;
     el.style.display = show ? '' : 'none';
     if (show) shown += 1;
   });
@@ -271,7 +277,7 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
         <span class="label">도착지(수취인)</span>
         <div class="field-grid">
           <select class="select span2" id="clientSel"><option value="">자주 쓰는 거래처 선택</option>${clientOptions}</select>
-          <div class="field"><label for="recipientName">수취인 이름</label><input class="input" id="recipientName" placeholder="예: 이소장" /></div>
+          <div class="field"><label for="recipientName">수취인 이름 <span class="muted">*</span></label><input class="input" id="recipientName" placeholder="예: 이소장" /></div>
           <div class="field"><label for="recipientPhone">연락처</label><input class="input" id="recipientPhone" type="tel" inputmode="tel" placeholder="010-0000-0000" /></div>
           <div class="field span2"><label for="recipientEmail">이메일 <span class="muted tiny">(사인 요청 메일 받는 곳)</span></label><input class="input" id="recipientEmail" type="email" inputmode="email" placeholder="manager@company.co.kr" /></div>
         </div>
@@ -345,6 +351,7 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
         <button class="x" type="button" id="photoRemove" aria-label="사진 삭제">${icon('x')}</button>
         <div class="meta"><span>${photo.width}×${photo.height}</span><span>원본 ${kb(photo.originalBytes)} → 압축 ${kb(photo.bytes)}</span></div>
       </div>
+      <div class="ocr-actions"><button class="btn btn-primary" type="button" id="btnOcr">${icon('search')}AI 송장 자동 인식</button></div>
       <div id="ocrStatus" class="ocr-status" aria-live="polite"></div>`;
       photoArea.querySelector('#photoRemove').addEventListener('click', () => {
         ocrSeq += 1;
@@ -353,6 +360,7 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
         uploadInput.value = '';
         renderPhotoDrop();
       });
+      photoArea.querySelector('#btnOcr').addEventListener('click', () => runOcr(photo));
       runOcr(photo);
     } catch (err) {
       toast(err.message, 'err');
@@ -372,7 +380,8 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
           <span><strong style="color:var(--ink-2)">앨범·파일 업로드</strong></span>
         </button>
       </div>
-      <div class="tiny muted" style="margin-top:6px">사진을 올리면 자동으로 리사이즈·압축해 저장합니다.</div>`;
+      <div class="ocr-actions"><button class="btn btn-primary" type="button" disabled>${icon('search')}AI 송장 자동 인식</button></div>
+      <div class="tiny muted" style="margin-top:6px">사진을 촬영하거나 올리면 AI가 품목·금액·수취인·기사를 읽어 빈 칸을 채웁니다. 인식이 안 되면 직접 입력해 주세요.</div>`;
     photoArea.querySelector('#photoCamera').addEventListener('click', () => cameraInput.click());
     photoArea.querySelector('#photoUpload').addEventListener('click', () => uploadInput.click());
   }
@@ -500,7 +509,8 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
   }
 
   async function runOcr(target) {
-    const seq = ocrSeq;
+    const seq = ++ocrSeq;
+    const btn = () => photoArea.querySelector('#btnOcr');
     const statusEl = () => photoArea.querySelector('#ocrStatus');
     const show = (cls, html) => {
       const el = statusEl();
@@ -508,35 +518,48 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
       el.className = `ocr-status ${cls}`;
       el.innerHTML = html;
     };
-    const adapter = store.adapter;
-    if (!adapter || typeof adapter.ocrInvoice !== 'function') {
-      show('is-err', `${icon('alert')}<span>서버에 연결되지 않아 자동 인식을 건너뜁니다. 내용을 직접 입력해 주세요.</span>`);
-      return;
-    }
+    const hasContent = (r) => !!(r && ((r.items && r.items.length) || r.recipientName || r.driverName || r.siteName));
+    if (btn()) btn().disabled = true;
     show('is-busy', `${icon('refresh')}<span>AI가 송장 내용을 자동 인식하는 중…</span>`);
     try {
-      /* 사진 안에서 종이(송장) 영역을 찾아 잘라 키운 이미지로 먼저 인식한다 */
       const prep = await prepareOcrImage(target.dataUrl);
-      let result = await adapter.ocrInvoice(prep.dataUrl);
-      if (seq !== ocrSeq || photo !== target) return;
-      const hasContent = r => !!(r && ((r.items && r.items.length) || r.recipientName || r.driverName || r.siteName));
-      if (!hasContent(result) && prep.cropped) {
-        // 잘라낸 영역에서 아무것도 못읽었으면 원본 사진으로 한 번 더
-        result = await adapter.ocrInvoice(target.dataUrl);
+      let result = null;
+      const adapter = store.adapter;
+      if (adapter && typeof adapter.ocrInvoice === 'function') {
+        try {
+          result = await adapter.ocrInvoice(prep.dataUrl);
+          if (seq !== ocrSeq || photo !== target) return;
+          if (!hasContent(result) && prep.cropped) {
+            result = await adapter.ocrInvoice(target.dataUrl);
+            if (seq !== ocrSeq || photo !== target) return;
+          }
+        } catch (err) {
+          result = null; // 서버 인식 실패 시 기기 내 무료 OCR로 이어간다
+        }
+      }
+      if (!hasContent(result)) {
+        show('is-busy', `${icon('refresh')}<span>기기 내 무료 OCR로 송장을 읽는 중… 처음에는 조금 걸릴 수 있습니다.</span>`);
+        result = await recognizeInvoiceOnDevice(prep.dataUrl, (pct) => {
+          if (seq === ocrSeq && photo === target) {
+            show('is-busy', `${icon('refresh')}<span>기기 내 무료 OCR로 송장을 읽는 중… ${pct}%</span>`);
+          }
+        });
         if (seq !== ocrSeq || photo !== target) return;
       }
-      const filled = applyOcrResult(result);
+      const filled = applyOcrResult(result || {});
       if (filled) {
-        show('is-done', `${icon('check')}<span>AI 자동 인식 완료 · 품목 ${result.items.length}개와 수취인·기사 정보를 채웠습니다. 내용을 확인해 주세요.</span>`);
+        const itemCount = Array.isArray(result.items) ? result.items.length : 0;
+        show('is-done', `${icon('check')}<span>AI 자동 인식 완료 · 품목 ${itemCount}개와 수취인·기사 정보를 채웠습니다. 내용을 확인해 주세요.</span>`);
         toast('송장 내용을 자동으로 채웠습니다. 확인 후 등록을 눌러주세요.', 'ok');
       } else {
-        show('is-err', `${icon('alert')}<span>사진에서 읽을 내용을 찾지 못했습니다. 직접 입력해 주세요.</span>`);
+        show('is-err', `${icon('alert')}<span>사진에서 읽을 내용을 찾지 못했습니다. 내용을 직접 입력해 주세요.</span>`);
       }
     } catch (err) {
       if (seq !== ocrSeq || photo !== target) return;
-      const detail = err && err.message ? ` (${esc(err.message)})` : '';
-      show('is-err', `${icon('alert')}<span>자동 인식에 실패했습니다. 내용을 직접 입력해 주세요.${detail}</span>`);
+      show('is-err', `${icon('alert')}<span>자동 인식에 실패했습니다. 내용을 직접 입력해 주세요.</span>`);
       toast('자동 인식에 실패했습니다. 직접 입력해 주세요.', 'err');
+    } finally {
+      if (seq === ocrSeq && photo === target && btn()) btn().disabled = false;
     }
   }
 
@@ -623,7 +646,7 @@ export function openInvoiceDetail(ctx, id) {
         ${statusBadge(inv.status)}
       </div>
 
-      ${inv.photo?.dataUrl ? `<div class="photo-preview"><img src="${inv.photo.dataUrl}" alt="송장 사진" /></div>` : ''}
+      ${inv.photo?.dataUrl ? `<div class="photo-preview">${photoImg(inv.photo.dataUrl, '송장 사진')}</div>` : ''}
 
       <dl class="kv">
         <dt>현장</dt><dd>${esc(inv.siteName || '-')}${inv.siteAddress ? `<br /><span class="muted tiny">${esc(inv.siteAddress)}</span>` : ''}</dd>

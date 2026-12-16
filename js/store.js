@@ -209,7 +209,7 @@ function seedState() {
         ],
         total: 460000,
         memo: '오전 중 하차 요청',
-        photo: null, signCode: 'SIGN-7K2M',
+        photo: { dataUrl: 'assets/sample-invoice.svg', sample: true }, signCode: 'SIGN-7K2M',
         signature: null, signerName: '', signMemo: '', signedAt: null,
       },
       {
@@ -222,7 +222,7 @@ function seedState() {
         items: [{ name: '합판 12T 1,220×2,440', qty: 40, unitPrice: 18000 }],
         total: 720000,
         memo: '',
-        photo: null, signCode: 'SIGN-4Q8D',
+        photo: { dataUrl: 'assets/sample-invoice.svg', sample: true }, signCode: 'SIGN-4Q8D',
         signature: null, signerName: '', signMemo: '', signedAt: null,
       },
       {
@@ -236,7 +236,7 @@ function seedState() {
         items: [{ name: '구조목 90×90', qty: 100, unitPrice: 3200 }],
         total: 320000,
         memo: '',
-        photo: null, signCode: 'SIGN-9XZP',
+        photo: { dataUrl: 'assets/sample-invoice.svg', sample: true }, signCode: 'SIGN-9XZP',
         signature: demoSignature(), signerName: '최과장', signMemo: '자재 이상 없음',
       },
     ],
@@ -416,6 +416,10 @@ export async function joinSiteByCode(code, member = null) {
   commit();
   return { ok: true, site };
 }
+export function joinedSiteIds() {
+  const existing = new Set(state.sites.map((s) => s.id));
+  return Array.from(new Set(state.profile?.joinedSites || [])).filter((id) => existing.has(id));
+}
 export function siteInvoices(siteId) {
   return state.invoices.filter((inv) => inv.siteId === siteId);
 }
@@ -528,7 +532,7 @@ export function addSite({ name, address, memo }) {
   };
   state.sites.unshift(site);
   if (!Array.isArray(state.profile.joinedSites)) state.profile.joinedSites = [];
-  state.profile.joinedSites.push(site.id);
+  if (!state.profile.joinedSites.includes(site.id)) state.profile.joinedSites.push(site.id);
   if (adapter.isRemote) saveLocalProfile();
   commit();
   return site;
@@ -548,6 +552,8 @@ export function updateSite(id, patch) {
 }
 export function deleteSite(id) {
   state.sites = state.sites.filter((s) => s.id !== id);
+  state.profile.joinedSites = (state.profile.joinedSites || []).filter((siteId) => siteId !== id);
+  if (adapter.isRemote) saveLocalProfile();
   state.invoices.forEach((inv) => {
     if (inv.siteId === id) { inv.siteId = ''; inv.updatedAt = new Date().toISOString(); }
   });

@@ -28,11 +28,12 @@ export function signUrl(inv) {
 
 export function signMessage(inv, url = signUrl(inv)) {
   const company = inv.sender?.company || '';
-  const items = (inv.items || []).map((it) => `${it.name} ${it.qty != null ? it.qty : ''}`.trim()).join(', ') || '-';
-  const lines = [`[전자송장 인수 확인] ${company ? company + '에서' : ''} 송장을 보냈습니다.`];
-  lines.push(`· 현장: ${inv.siteName || '-'}`);
+  const recipient = inv.recipient?.name || '';
+  const items = (inv.items || []).map((it) => `${it.name} ${it.qty != null ? it.qty : ''}`.trim()).filter(Boolean).join(', ');
+  const lines = [`[전자송장 인수 확인]${recipient ? ` ${recipient}님,` : ''} ${company ? `${company}에서 ` : ''}송장을 보냈습니다.`];
+  if (inv.siteName) lines.push(`· 현장: ${inv.siteName}`);
   lines.push(`· 송장번호: ${inv.no}`);
-  lines.push(`· 품목: ${items}`);
+  if (items) lines.push(`· 품목: ${items}`);
   lines.push(`· 합계: ${won(inv.total)}`);
   const driverLine = [inv.driver?.name, inv.driver?.vehicle].filter(Boolean).join(' / ');
   if (driverLine) lines.push(`· 운송기사: ${driverLine}${inv.driver?.phone ? ` (${inv.driver.phone})` : ''}`);
@@ -50,17 +51,25 @@ export function emailSubject(inv) {
 export function emailBody(inv, url = signUrl(inv)) {
   const company = inv.sender?.company || '';
   const manager = inv.sender?.manager || '';
-  const items = (inv.items || []).map((it) => `  - ${it.name} ${it.qty}개 × ${won(it.unitPrice)} = ${won(it.qty * it.unitPrice)}`).join('\n');
+  const recipient = inv.recipient?.name || '';
+  const itemLines = (inv.items || [])
+    .filter((it) => it && it.name)
+    .map((it) => `  - ${it.name} ${it.qty}개 × ${won(it.unitPrice)} = ${won(it.qty * it.unitPrice)}`);
   const lines = [];
-  lines.push(`안녕하세요, ${company || ''}입니다.`);
+  lines.push(recipient ? `안녕하세요, ${recipient}님.` : '안녕하세요.');
+  if (company) lines.push(`${company}${manager ? ` ${manager}` : ''}입니다.`);
   lines.push('');
-  lines.push(`${inv.siteName || '현장'} 납품 건 전자송장을 보내드립니다.`);
+  lines.push(inv.siteName ? `${inv.siteName} 납품 건 전자송장을 보내드립니다.` : '납품 건 전자송장을 보내드립니다.');
   lines.push('아래 링크에서 송장 사진과 내역을 확인하신 뒤 손가락으로 서명해 주세요.');
   lines.push('');
   lines.push(`· 송장번호: ${inv.no}`);
-  lines.push(`· 현장: ${inv.siteName || '-'}${inv.siteAddress ? ` (${inv.siteAddress})` : ''}`);
-  lines.push('· 품목:');
-  lines.push(items || '  - 없음');
+  if (inv.siteName || inv.siteAddress) {
+    lines.push(`· 현장: ${[inv.siteName, inv.siteAddress ? `(${inv.siteAddress})` : ''].filter(Boolean).join(' ')}`);
+  }
+  if (itemLines.length) {
+    lines.push('· 품목:');
+    lines.push(...itemLines);
+  }
   lines.push(`· 합계: ${won(inv.total)}`);
   const driver = [inv.driver?.name, inv.driver?.phone ? `☎ ${inv.driver.phone}` : '', inv.driver?.vehicle ? `차량 ${inv.driver.vehicle}` : ''].filter(Boolean).join(' / ');
   if (driver) lines.push(`· 운송기사: ${driver}`);
@@ -69,7 +78,8 @@ export function emailBody(inv, url = signUrl(inv)) {
   lines.push(`사인 코드: ${inv.signCode}`);
   lines.push('');
   lines.push('감사합니다.');
-  lines.push(`${company}${manager ? ` ${manager}` : ''}${inv.sender?.phone ? ` · ${inv.sender.phone}` : ''}`);
+  const signOff = [company, manager, inv.sender?.phone].filter(Boolean).join(' · ');
+  if (signOff) lines.push(signOff);
   return lines.join('\n');
 }
 
@@ -173,8 +183,8 @@ export async function copySignLink(inv) {
 
 /* ---------- 무료 문자 보내기 ---------- */
 export function smsMessage(inv, url = signUrl(inv)) {
-  const company = inv.sender?.company || '폼컴퍼니';
-  return `[${company}] ${inv.siteName || '현장'} 전자송장(${inv.no})이 도착했습니다.\n아래 링크에서 확인 후 서명해 주세요.\n${url}`;
+  const company = inv.sender?.company || '';
+  return `${company ? `[${company}] ` : ''}${inv.siteName || '현장'} 전자송장(${inv.no})이 도착했습니다.\n아래 링크에서 확인 후 서명해 주세요.\n${url}`;
 }
 
 export function smsDigits(inv) {
