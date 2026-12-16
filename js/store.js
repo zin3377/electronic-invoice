@@ -59,14 +59,21 @@ export async function initStore() {
   if (ready) return state;
   let loaded = null;
   if (adapter.isRemote) {
-    try {
-      loaded = await adapter.load();
-    } catch (err) {
-      console.warn('[store] 서버에 연결하지 못했습니다 — 이 기기 저장으로 계속합니다', err);
-      fallback = true;
-      adapter = new LocalAdapter();
-      adapter.label = '이 기기 저장 (서버 연결 안 됨)';
-      loaded = await adapter.load().catch(() => null);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        loaded = await adapter.load();
+        break;
+      } catch (err) {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
+        console.warn('[store] 서버에 연결하지 못했습니다 — 이 기기 저장으로 계속합니다', err);
+        fallback = true;
+        adapter = new LocalAdapter();
+        adapter.label = '이 기기 저장 (서버 연결 안 됨)';
+        loaded = await adapter.load().catch(() => null);
+      }
     }
   } else {
     loaded = await adapter.load().catch(() => null);
