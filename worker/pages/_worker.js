@@ -200,7 +200,9 @@ async function handleApi(request, env) {
         if (!env.GEMINI_API_KEY) return json({ error: 'ocr_not_configured' }, 500, cors);
         try {
           const extracted = await recognizeInvoice(env.GEMINI_API_KEY, image.mime, image.data);
-          return json({ ok: true, ...extracted }, 200, cors);
+          // 내부 계산용 amount 는 빼고 계약된 필드만 돌려준다
+          const items = (extracted.items || []).map(({ name, qty, price }) => ({ name, qty, price }));
+          return json({ ok: true, ...extracted, items }, 200, cors);
         } catch (err) {
           return json({ error: 'ocr_failed', message: String((err && err.message) || err) }, 502, cors);
         }
@@ -272,7 +274,7 @@ const OCR_PROMPT = `너는 한국 건설자재 납품 거래명세서·납품서
 - 같은 칸의 '담당자' → recipientName
 - 같은 칸의 '연락처' → recipientPhone, '이메일' → recipientEmail
 - '배송기사'(운송기사) 칸의 기사명 → driverName, 연락처 → driverPhone, 차량번호 → driverVehicle
-- 품목 표의 각 행: 품목(품명)과 규격을 자연스럽게 합친 이름 → items[].name, 수량 → items[].qty(숫자), 단가 → items[].price(숫자, 원)
+- 품목 표의 각 행: 품목(품명)과 규격을 자연스럽게 합친 이름 → items[].name, 수량 → items[].qty(숫자), 단가 → items[].price(숫자, 원), 금액 → items[].amount(숫자, 원)
 - 송장번호·거래일자·납품일시·특이사항 등을 짧게 요약 → memo (예: "송장번호 SAMPLE-20261216-001 · 거래일자 2026-12-16")
 
 규칙:
@@ -282,7 +284,8 @@ const OCR_PROMPT = `너는 한국 건설자재 납품 거래명세서·납품서
 4. 전화번호는 문서에 적힌 형식 그대로 쓴다. (예: 010-1234-5678)
 5. 단가가 없고 금액만 있으면 수량으로 나누어 단가를 구한다.
 6. 단위 열의 "포·㎥·본·장" 같은 단위는 품명에 넣지 않는다.
-7. 수량·단가는 숫자(정수 또는 소수)로만 적는다. 금액 단위는 원이다.`;
+7. 수량·단가는 숫자(정수 또는 소수)로만 적는다. 금액 단위는 원이다.
+8. 품목 표에 금액 열이 있으면 각 행의 금액(amount)을 함께 읽고, 수량 × 단가 = 금액 이 맞는지 확인한다. 맞지 않으면 흐린 숫자를 다시 보고 수량·단가·금액을 바로잡는다. (예: 수량 5, 단가 12,000, 금액 60,000)`;
 
 const OCR_SCHEMA = {
   type: 'OBJECT',
@@ -303,8 +306,9 @@ const OCR_SCHEMA = {
           name: { type: 'STRING' },
           qty: { type: 'NUMBER' },
           price: { type: 'NUMBER' },
+          amount: { type: 'NUMBER' },
         },
-        required: ['name', 'qty', 'price'],
+        required: ['name', 'qty', 'price', 'amount'],
       },
     },
     memo: { type: 'STRING' },
@@ -323,16 +327,82 @@ function parseImageDataUrl(dataUrl) {
 async function recognizeInvoice(apiKey, mime, base64) {
   const startedAt = Date.now();
   let lastErr = null;
-  for (const { model, thinking, timeoutMs } of OCR_ATTEMPTS) {
+  let collected = [];
+  for (let i = 0; i < OCR_ATTEMPTS.length; i += 1) {
     if (Date.now() - startedAt > OCR_TOTAL_BUDGET_MS) break;
-    try {
-      return await callGeminiOcr(apiKey, model, thinking, timeoutMs, mime, base64);
-    } catch (err) {
-      lastErr = err;
-      // 모델 없음·혼잡·시간 초과·안전 필터 → 다음 모델로 넘어간다
-    }
+    const { model, thinking, timeoutMs } = OCR_ATTEMPTS[i];
+    // 첫 모델은 3번 동시에 물어 필드별 다수결(합의)로 값을 정한다 — 가끔 한 번씩 생기는 오독을 걸러낸다
+    const copies = i === 0 ? 3 : 1;
+    const settled = await Promise.allSettled(
+      Array.from({ length: copies }, () => callGeminiOcr(apiKey, model, thinking, timeoutMs, mime, base64)),
+    );
+    const ok = settled.filter((s) => s.status === 'fulfilled').map((s) => s.value);
+    const failed = settled.filter((s) => s.status === 'rejected');
+    if (failed.length) lastErr = failed[0].reason;
+    collected = collected.concat(ok);
+    if (collected.length >= 2) return mergeOcrResults(collected);
   }
+  if (collected.length === 1) return collected[0];
   throw lastErr || new Error('인식 모델을 호출하지 못했습니다.');
+}
+
+function voteTextValues(values, fallback = '') {
+  const counts = new Map();
+  for (const v of values) {
+    const s = String(v ?? '').trim();
+    if (!s) continue;
+    counts.set(s, (counts.get(s) || 0) + 1);
+  }
+  let best = '', bn = 0;
+  for (const [v, c] of counts) if (c > bn) { bn = c; best = v; }
+  const need = Math.floor(values.length / 2) + 1;
+  return bn >= need ? best : fallback;
+}
+
+function voteNumValues(values, fallback = 0) {
+  const counts = new Map();
+  for (const v of values) {
+    const n = Number(v) > 0 ? Number(v) : 0;
+    counts.set(n, (counts.get(n) || 0) + 1);
+  }
+  let best = fallback, bn = 0;
+  for (const [v, c] of counts) if (c > bn) { bn = c; best = v; }
+  return best;
+}
+
+/** 2~3개의 인식 결과를 필드별 다수결로 합친다. 합의가 없는 글자는 지어내지 않고 빈 값으로 둔다. */
+function mergeOcrResults(list) {
+  const results = list.filter(Boolean);
+  if (!results.length) throw new Error('인식 결과가 없습니다.');
+  if (results.length === 1) return results[0];
+
+  const lenCounts = new Map();
+  for (const r of results) lenCounts.set(r.items.length, (lenCounts.get(r.items.length) || 0) + 1);
+  let len = 0, ln = 0;
+  for (const [l, c] of lenCounts) if (c > ln) { ln = c; len = l; }
+  const pool = results.filter((r) => r.items.length === len);
+  const items = [];
+  for (let i = 0; i < len; i += 1) {
+    const its = pool.map((r) => r.items[i]);
+    items.push(fixItemAmount({
+      name: voteTextValues(its.map((it) => it.name), its[0].name),
+      qty: voteNumValues(its.map((it) => it.qty), its[0].qty),
+      price: voteNumValues(its.map((it) => it.price), its[0].price),
+      amount: voteNumValues(its.map((it) => it.amount), its[0].amount || 0),
+    }));
+  }
+  return {
+    siteName: voteTextValues(results.map((r) => r.siteName)),
+    siteAddress: voteTextValues(results.map((r) => r.siteAddress)),
+    recipientName: voteTextValues(results.map((r) => r.recipientName)),
+    recipientPhone: voteTextValues(results.map((r) => r.recipientPhone)),
+    recipientEmail: voteTextValues(results.map((r) => r.recipientEmail)),
+    driverName: voteTextValues(results.map((r) => r.driverName)),
+    driverPhone: voteTextValues(results.map((r) => r.driverPhone)),
+    driverVehicle: voteTextValues(results.map((r) => r.driverVehicle)),
+    items,
+    memo: voteTextValues(results.map((r) => r.memo), results[0].memo),
+  };
 }
 
 async function callGeminiOcr(apiKey, model, thinking, timeoutMs, mime, base64) {
@@ -379,19 +449,31 @@ async function callGeminiOcr(apiKey, model, thinking, timeoutMs, mime, base64) {
   return normalizeOcr(raw);
 }
 
+/** 수량 × 단가가 금액과 어긋나면(흐린 숫자 오독) 나누어떨어지는 쪽으로 수량이나 단가를 보정한다 */
+function fixItemAmount(item) {
+  const { amount } = item;
+  if (amount > 0 && item.qty > 0 && item.price > 0 && Math.abs(item.qty * item.price - amount) > Math.max(1, amount * 0.02)) {
+    const q2 = amount / item.price;
+    const p2 = amount / item.qty;
+    if (q2 > 0 && Math.abs(q2 - Math.round(q2)) < 0.01) item.qty = Math.round(q2);
+    else if (p2 > 0 && Math.abs(p2 - Math.round(p2)) < 0.01) item.price = Math.round(p2);
+  }
+  return item;
+}
+
 function normalizeOcr(raw) {
-  const obj = (raw && typeof raw === 'object') ? raw : {};
-  const str = (v) => (v == null ? '' : String(v)).replace(/\s+/g, ' ').trim().slice(0, 300);
+  const obj = (raw && typeof raw === 'object') ? raw : {};  const str = (v) => (v == null ? '' : String(v)).replace(/\s+/g, ' ').trim().slice(0, 300);
   const num = (v) => {
     if (typeof v === 'number' && Number.isFinite(v)) return v > 0 ? v : 0;
     const n = Number(String(v ?? '').replace(/[^0-9.\-]/g, ''));
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
   const items = (Array.isArray(obj.items) ? obj.items : [])
-    .map((it) => ({
+    .map((it) => fixItemAmount({
       name: str(it?.name),
       qty: num(it?.qty),
       price: num(it?.price),
+      amount: num(it?.amount),
     }))
     .filter((it) => it.name)
     .slice(0, 80);

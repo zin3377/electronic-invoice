@@ -447,14 +447,15 @@ export async function prepareOcrImage(dataUrl) {
     }
     if (!best) return { dataUrl, cropped: false };
 
-    /* 3) 잘라내고, 글자가 작으면 최대 4배까지 키워 JPEG 로 다시 만든다 */
+    /* 3) 잘라내고, 글자가 작으면 긴 변이 640px 정도 되게 키워 JPEG 로 다시 만든다
+       (너무 크게 키우면 모델이 다시 줄여 글자가 뭉개져서 640px 안팎이 가장 잘 읽혔다) */
     const pad = Math.max(2, Math.round(Math.max(best.x1 - best.x0, best.y1 - best.y0) * 0.04));
     const sx = Math.max(0, (best.x0 - pad) / scale);
     const sy = Math.max(0, (best.y0 - pad) / scale);
     const sw = Math.min(nw - sx, (best.x1 - best.x0 + 1 + pad * 2) / scale);
     const sh = Math.min(nh - sy, (best.y1 - best.y0 + 1 + pad * 2) / scale);
     if (sw >= nw * 0.95 && sh >= nh * 0.95) return { dataUrl, cropped: false };
-    const up = Math.min(4, Math.max(1, 1400 / Math.max(sw, sh)));
+    const up = Math.min(4, Math.max(1, 640 / Math.max(sw, sh)));
     const outW = Math.round(sw * up);
     const outH = Math.round(sh * up);
     const out = document.createElement('canvas');

@@ -64,7 +64,7 @@ npx wrangler pages deploy pages --project-name electronic-invoice-api --branch m
 | POST | `/api/location/:invoiceId` | 앱 키 | 기사 상차/도착 위치 1건 기록 |
 
 - 인증은 `Authorization: Bearer <ADMIN_TOKEN>`, CORS 는 `https://zin3377.github.io` 만 허용.
-- `POST /api/ocr` 는 `env.GEMINI_API_KEY` 로 `generativelanguage.googleapis.com` 을 호출한다(JSON 스키마 출력). 모델은 `gemini-3.1-flash-lite`(thinking 끔) → `gemini-3.1-flash-lite-preview` → `gemini-3.1-flash-lite` 재시도 → `gemini-3.8-flash` 순으로 시도하고, 혼잡(503)·시간 초과 때 다음 것으로 넘어간다. 2026-12 기준 `gemini-2.5-flash` 는 신규 사용자에게 열리지 않아 바꿨다. 응답은 정규화된 JSON(`ok:true` + 추출 필드).
+- `POST /api/ocr` 는 `env.GEMINI_API_KEY` 로 `generativelanguage.googleapis.com` 을 호출한다(JSON 스키마 출력). 모델은 `gemini-3.1-flash-lite`(thinking 끔) → `gemini-3.1-flash-lite-preview` → `gemini-3.1-flash-lite` 재시도 → `gemini-3.8-flash` 순으로 시도하고, 혼잡(503)·시간 초과 때 다음 것으로 넘어간다. 첫 모델은 3번 동시에 물어 필드별 다수결로 합치고(합의 없는 글자는 비움), 항목은 수량 × 단가 = 금액(amount, 내부용)을 맞춰 보정한다. 2026-12 기준 `gemini-2.5-flash` 는 신규 사용자에게 열리지 않아 바꿨다. 응답은 `ok:true` + `{siteName, siteAddress, recipientName, recipientPhone, recipientEmail, driverName, driverPhone, driverVehicle, items:[{name,qty,price}], memo}`.
 - 상태 병합 규칙: 항목별 `updatedAt`(이벤트는 `at`)이 더 최신인 쪽을 남기고, 삭제는 `tombstones`(`{kind,id,at}`)로 기록해 되살아나지 않게 합니다. 60일 지난 표시는 자동 정리.
 
 ## 4. 보안·운영 메모
