@@ -22,6 +22,7 @@ export const EVENT_TYPE = {
 const remoteAdapter = createAdapter();
 let adapter = remoteAdapter;
 let fallback = false; // 서버에 닿지 못해 기기 저장으로 동작 중인가
+let fallbackDirty = false; // 보조(기기) 저장 중에 사용자가 바꾼 것이 있는가
 const listeners = new Set();
 let state = null;
 let ready = false;
@@ -98,7 +99,11 @@ async function tryReconnect() {
   adapter = remoteAdapter;
   fallback = false;
   dispatchMode();
-  await persistNow();
+  // 기기 저장 중에 바꾼 것이 있으면 서버로 합치고, 없으면 서버 상태를 그대로 받는다
+  if (fallbackDirty) {
+    fallbackDirty = false;
+    await persistNow();
+  }
   await adoptExternalState();
   store.notify();
 }
@@ -263,6 +268,7 @@ export function persistNow() {
 function commit({ silent = false } = {}) {
   if (!ready) return;
   dirty = true;
+  if (fallback) fallbackDirty = true;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { persistNow(); }, 120);
   if (!silent) store.notify();
