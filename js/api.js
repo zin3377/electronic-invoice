@@ -1,5 +1,5 @@
-/* 저장소 어댑터 — local(이 브라우저) ↔ remote(Cloudflare Workers) 교체 지점 */
-import { API_MODE, API_BASE_URL } from './config.js';
+/* 저장소 어댑터 — local(이 브라우저) ↔ remote(Cloudflare) 교체 지점 */
+import { API_MODE, API_BASE_URL, API_TOKEN } from './config.js';
 
 const STORAGE_KEY = 'electronic-invoice.state.v1';
 export { STORAGE_KEY };
@@ -8,6 +8,7 @@ export class LocalAdapter {
   constructor(key = STORAGE_KEY) {
     this.key = key;
     this.label = '이 기기 브라우저 저장소';
+    this.isRemote = false;
   }
 
   async load() {
@@ -42,64 +43,119 @@ export class LocalAdapter {
 }
 
 /**
- * Cloudflare Workers + D1 + R2 어댑터 (worker/index.js 계약 참고)
- *  GET  /api/state            전체 상태(사진 본문 제외)
- *  PUT  /api/state            전체 상태 저장 (관리자 토큰)
- *  POST /api/sign/:id         도착지 서명 제출 (공개, code 검증)
- *  GET  /api/invoice/:id?code=  사인 화면용 단건 조회 (공개, code 검증)
+ * Cloudflare 백엔드 어댑터 (worker/pages/_worker.js 계약)
+ *  GET  /api/state                전체 상태 (사진·서명은 media URL 참조)
+ *  PUT  /api/state                전체 상태 저장 — 서버가 기존 상태와 병합한다
+ *  POST /api/media                사진·서명 업로드 (base64) → { id }
+ *  GET  /api/media/:id            사진·서명 본문
+ *  GET  /api/invoice/:id?code=    사인 화면용 단건 조회 (공개, 사인 코드 검증)
+ *  POST /api/sign/:id             도착지 서명 제출 (공개, 사인 코드 검증)
+ *  POST /api/sites/join           현장 참여 코드로 합류 → { site, invoices }
  */
 export class RemoteAdapter {
-  constructor(baseUrl) {
+  constructor(baseUrl, token = '') {
     this.base = String(baseUrl || '').replace(/\/$/, '');
-    this.label = '클라우드 백엔드 (Workers + D1 + R2)';
-    this.adminToken = localStorage.getItem('electronic-invoice.adminToken') || '';
+    this.label = '클라우드 서버 (Cloudflare)';
+    this.isRemote = true;
+    this.token = token || localStorage.getItem('electronic-invoice.adminToken') || '';
   }
 
   headers(extra = {}) {
     const h = { 'content-type': 'application/json', ...extra };
-    if (this.adminToken) h.authorization = `Bearer ${this.adminToken}`;
+    if (this.token) h.authorization = `Bearer ${this.token}`;
     return h;
   }
 
+  async request(path, { method = 'GET', body, headers } = {}) {
+    const res = await fetch(`${this.base}${path}`, {
+      method,
+      headers: this.headers(headers || {}),
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.message || data.error || `서버 오류 (${res.status})`);
+      err.status = res.status;
+      err.code = data.error;
+      throw err;
+    }
+    return data;
+  }
+
   async load() {
-    const res = await fetch(`${this.base}/api/state`, { headers: this.headers() });
-    if (!res.ok) throw new Error(`상태를 불러오지 못했습니다 (${res.status})`);
-    const data = await res.json();
+    const data = await this.request('/api/state');
     return data.state || null;
   }
 
   async save(state) {
-    const res = await fetch(`${this.base}/api/state`, {
-      method: 'PUT',
-      headers: this.headers(),
-      body: JSON.stringify({ state }),
-    });
-    if (!res.ok) throw new Error(`저장하지 못했습니다 (${res.status})`);
+    const payload = await this.prepareForUpload(state);
+    const data = await this.request('/api/state', { method: 'PUT', body: { state: payload } });
+    return data.state || null;
+  }
+
+  /** 사진·서명 본문은 media 로 먼저 올리고, 상태에는 참조(mediaId)만 보낸다 */
+  async prepareForUpload(state) {
+    const payload = JSON.parse(JSON.stringify(state));
+    for (const inv of payload.invoices || []) {
+      const photo = inv.photo;
+      if (photo && typeof photo.dataUrl === 'string' && photo.dataUrl.startsWith('data:')) {
+        const saved = await this.uploadMedia(photo.dataUrl, 'photo');
+        inv.photo = {
+          mediaId: saved.id, mime: saved.mime, bytes: saved.bytes,
+          width: photo.width, height: photo.height, originalBytes: photo.originalBytes,
+        };
+      } else if (photo) {
+        const mediaId = photo.mediaId || idFromUrl(photo.dataUrl);
+        inv.photo = mediaId
+          ? { mediaId, mime: photo.mime, bytes: photo.bytes, width: photo.width, height: photo.height, originalBytes: photo.originalBytes }
+          : null;
+      }
+      if (typeof inv.signature === 'string' && inv.signature.startsWith('data:')) {
+        const saved = await this.uploadMedia(inv.signature, 'signature');
+        inv.signatureMediaId = saved.id;
+      } else if (typeof inv.signature === 'string' && inv.signature) {
+        const mediaId = idFromUrl(inv.signature);
+        if (mediaId) inv.signatureMediaId = mediaId;
+      }
+      inv.signature = null;
+      if (!inv.signatureMediaId) delete inv.signatureMediaId;
+    }
+    return payload;
+  }
+
+  async uploadMedia(dataUrl, kind = 'photo') {
+    return this.request('/api/media', { method: 'POST', body: { dataUrl, kind } });
   }
 
   async fetchInvoice(id, code) {
     const res = await fetch(`${this.base}/api/invoice/${encodeURIComponent(id)}?code=${encodeURIComponent(code)}`);
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data.invoice || null;
+    if (res.status === 404) return { error: 'notfound' };
+    if (res.status === 403) return { error: 'badcode' };
+    if (!res.ok) return { error: 'error' };
+    const data = await res.json().catch(() => ({}));
+    return data.invoice ? { invoice: data.invoice } : { error: 'notfound' };
   }
 
   async submitSignature(id, payload) {
-    const res = await fetch(`${this.base}/api/sign/${encodeURIComponent(id)}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `서명을 저장하지 못했습니다 (${res.status})`);
+    const data = await this.request(`/api/sign/${encodeURIComponent(id)}`, { method: 'POST', body: payload });
     return data.invoice || null;
   }
 
-  async clear() { /* 서버 데이터는 관리자 콘솔에서 처리 */ }
+  async joinSite(code, member) {
+    const data = await this.request('/api/sites/join', { method: 'POST', body: { code, member } });
+    return { site: data.site || null, invoices: Array.isArray(data.invoices) ? data.invoices : [] };
+  }
+
+  async clear() { /* 서버 데이터는 앱의 전체 초기화(삭제 표시)로 지운다 */ }
   usageBytes() { return 0; }
 }
 
+function idFromUrl(url) {
+  const m = /\/api\/media\/([^/?#]+)/.exec(String(url || ''));
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
 export function createAdapter() {
-  if (API_MODE === 'remote' && API_BASE_URL) return new RemoteAdapter(API_BASE_URL);
+  if (API_MODE === 'remote' && API_BASE_URL) return new RemoteAdapter(API_BASE_URL, API_TOKEN);
   return new LocalAdapter();
 }

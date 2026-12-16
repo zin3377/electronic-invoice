@@ -7,12 +7,30 @@ import {
 export async function renderSign({ root, params }) {
   const id = params.get('sign');
   const code = params.get('code') || '';
-  const inv = findInvoice(id);
+  let inv = store.state ? findInvoice(id) : null;
+  let remoteError = '';
+
+  if (!inv && typeof store.adapter.fetchInvoice === 'function') {
+    // 서버 모드: 사인 링크를 연 기기에는 해당 송장만 내려간다 (사인 코드 검증 포함)
+    root.innerHTML = '<div class="sign-wrap"><div class="sign-card"><div class="note-box">송장을 불러오는 중…</div></div></div>';
+    const res = await store.adapter.fetchInvoice(id, code).catch(() => ({ error: 'error' }));
+    if (res.invoice) inv = res.invoice;
+    remoteError = res.error || '';
+  }
 
   if (!inv) {
+    if (remoteError === 'badcode') {
+      root.innerHTML = errorScreen('사인 코드가 맞지 않습니다', '전달받은 링크를 그대로 열어 주세요.<br />링크가 잘렸다면 발송처에 다시 요청하세요.', code);
+      return;
+    }
+    const remote = typeof store.adapter.fetchInvoice === 'function';
     root.innerHTML = errorScreen(
       '송장을 찾을 수 없습니다',
-      '링크가 만료되었거나 다른 기기에서 만들어진 송장입니다.<br />서버(Cloudflare) 연결 전에는 만든 사람의 브라우저에서만 열립니다.<br />발송처에 새 링크를 요청해 주세요.',
+      remoteError === 'error'
+        ? '서버에 연결하지 못했습니다.<br />인터넷 연결을 확인한 뒤 다시 열어 주세요.'
+        : remote
+          ? '링크가 만료되었거나 삭제된 송장입니다.<br />발송처에 새 링크를 요청해 주세요.'
+          : '링크가 만료되었거나 다른 기기에서 만들어진 송장입니다.<br />발송처에 새 링크를 요청해 주세요.',
       code,
     );
     return;
@@ -108,7 +126,7 @@ export async function renderSign({ root, params }) {
           <button class="btn btn-primary btn-lg btn-block" type="button" id="confirmSign" style="margin-top:14px" disabled>${icon('check')}인수 확인</button>
         </div>
       </div>
-      <p class="tiny muted" style="text-align:center;margin-top:14px">앱 설치 없이 웹에서 서명 · ${esc(store.state.company.name || inv.sender?.company || '')}</p>
+      <p class="tiny muted" style="text-align:center;margin-top:14px">앱 설치 없이 웹에서 서명 · ${esc(store.state?.company?.name || inv.sender?.company || '')}</p>
     </div>
   `;
 
@@ -138,7 +156,7 @@ export async function renderSign({ root, params }) {
   root.querySelector('#clearSig').addEventListener('click', () => { pad.clear(); syncName(); });
 
   let submitting = false;
-  confirmBtn.addEventListener('click', () => {
+  confirmBtn.addEventListener('click', async () => {
     if (submitting) return;
     const signerName = nameInput.value.trim();
     if (!signerName) { toast('인수자 이름을 입력해 주세요.', 'err'); nameInput.focus(); return; }
@@ -147,25 +165,42 @@ export async function renderSign({ root, params }) {
     confirmBtn.disabled = true;
     confirmBtn.innerHTML = `${icon('refresh')}저장 중…`;
     const signature = canvas.toDataURL('image/png');
-    const res = signInvoice(inv.id, {
-      code,
-      signature,
-      signerName,
-      memo: root.querySelector('#signMemo').value.trim(),
-    });
-    if (!res.ok) {
+    const memo = root.querySelector('#signMemo').value.trim();
+
+    const showCompleted = (invoice) => {
+      toast('인수 확인이 완료되었습니다.', 'ok');
+      root.innerHTML = completedScreen(invoice, false);
+      root.querySelector('[data-close]')?.addEventListener('click', () => {
+        if (window.opener) window.close(); else window.location.href = location.pathname;
+      });
+    };
+    const restore = () => {
       submitting = false;
       confirmBtn.disabled = false;
       confirmBtn.innerHTML = `${icon('check')}인수 확인`;
+    };
+
+    if (typeof store.adapter.submitSignature === 'function') {
+      // 서버 모드: 서명은 서버에 바로 저장한다 (다른 기기의 최신 상태를 덮어쓰지 않음)
+      try {
+        const invoice = await store.adapter.submitSignature(inv.id, { code, signature, signerName, memo });
+        if (!invoice) throw new Error('서버에서 응답이 없습니다. 잠시 후 다시 시도해 주세요.');
+        showCompleted(invoice);
+      } catch (err) {
+        restore();
+        toast(err.message || '서명을 저장하지 못했습니다. 다시 시도해 주세요.', 'err');
+      }
+      return;
+    }
+
+    const res = signInvoice(inv.id, { code, signature, signerName, memo });
+    if (!res.ok) {
+      restore();
       if (res.reason === 'already') { toast('이미 인수 완료된 송장입니다.', 'err'); renderSign({ root, params }); return; }
       toast('서명을 저장하지 못했습니다. 다시 시도해 주세요.', 'err');
       return;
     }
-    toast('인수 확인이 완료되었습니다.', 'ok');
-    root.innerHTML = completedScreen(res.invoice, false);
-    root.querySelector('[data-close]')?.addEventListener('click', () => {
-      if (window.opener) window.close(); else window.location.href = location.pathname;
-    });
+    showCompleted(res.invoice);
   });
 }
 

@@ -5,7 +5,7 @@ import {
 } from '../store.js';
 import {
   esc, icon, toast, openSheet, closeSheet, confirmDialog, compressImage, kb, won, num,
-  fmtDate, fmtDateTime,
+  fmtDate, fmtDateTime, addressFieldHtml, wireAddressSearch,
 } from '../utils.js';
 import { captureLocationEvent } from './location.js';
 import {
@@ -266,7 +266,7 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
         </select>
         <div id="newSiteFields" style="display:none;margin-top:8px" class="stack">
           <input class="input" id="newSiteName" placeholder="현장명 (예: 서울 강남 B동 신축현장)" />
-          <input class="input" id="newSiteAddr" placeholder="현장 주소" />
+          ${addressFieldHtml({ id: 'newSiteAddr', label: '현장 주소', value: '', hint: '' })}
         </div>
       </div>
 
@@ -311,6 +311,7 @@ export function openRegisterSheet(ctx, { siteId = '' } = {}) {
   footer.innerHTML = `<button class="btn btn-primary btn-lg btn-block" type="button" id="btnSaveInvoice">${icon('check')}등록하고 사인 링크 만들기</button>`;
 
   const sheet = openSheet({ title: '송장 등록', body, footer });
+  wireAddressSearch(sheet.wrap);
   const q = (sel) => sheet.wrap.querySelector(sel);
 
   /* 사진 */

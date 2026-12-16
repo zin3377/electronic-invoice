@@ -1,6 +1,6 @@
 /* 앱 셸 · 라우터 · 부트 */
 import { $, esc, icon, toast } from './utils.js';
-import { APP_VERSION } from './config.js';
+import { APP_VERSION, API_MODE } from './config.js';
 import { initStore, store } from './store.js';
 import { renderInvoices } from './views/invoices.js';
 import { renderSites } from './views/sites.js';
@@ -34,7 +34,7 @@ function shellHTML() {
         <div><strong>전자송장</strong><span>인수증 · 현장관리</span></div>
       </div>
       ${TABS.map(tabButton).join('')}
-      <div class="sidebar-foot">v${APP_VERSION} · 이 브라우저에 저장<br />${store.adapter.label}</div>
+      <div class="sidebar-foot">v${APP_VERSION} · ${API_MODE === 'remote' ? '클라우드 동기화' : '이 브라우저에 저장'}<br />${store.adapter.label}</div>
     </aside>
     <div class="main">
       <header class="topbar">
@@ -128,6 +128,16 @@ function registerServiceWorker() {
 
 async function boot() {
   registerServiceWorker();
+
+  // 사인 링크(?sign=) — 서버 모드에서는 전체 상태를 받지 않고 해당 송장만 받아온다
+  const signParams = new URLSearchParams(location.search);
+  if (signParams.get('sign') && API_MODE === 'remote') {
+    hideBanner();
+    window.addEventListener('store-error', (e) => toast(e.detail?.message || '저장에 실패했습니다.', 'err'));
+    await renderSign({ root: $('#app'), params: signParams });
+    return;
+  }
+
   try {
     await initStore();
   } catch (err) {

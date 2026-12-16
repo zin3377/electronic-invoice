@@ -186,6 +186,91 @@ export function confirmDialog(message, { okText = '확인', danger = true } = {}
   });
 }
 
+/* ---------- 주소 검색 (다음 우편번호 API) ---------- */
+/** 주소 입력칸 + [주소 검색] 버튼 한 벌 */
+export function addressFieldHtml({ id, label = '주소', value = '', placeholder = '예: 서울특별시 강남구 테헤란로 152', hint = '' }) {
+  return `<div class="field">
+    <label for="${esc(id)}">${esc(label)}</label>
+    <div class="addr-row">
+      <input class="input" id="${esc(id)}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" />
+      <button class="btn btn-sm" type="button" data-addr-search="${esc(id)}">${icon('search')}주소 검색</button>
+    </div>
+    ${hint ? `<span class="hint">${esc(hint)}</span>` : ''}
+  </div>`;
+}
+
+/** root 안의 [주소 검색] 버튼을 연결한다 (시트를 열 때마다 한 번 호출) */
+export function wireAddressSearch(root) {
+  root.querySelectorAll('[data-addr-search]').forEach((btn) => {
+    if (btn.dataset.addrWired) return;
+    btn.dataset.addrWired = '1';
+    btn.addEventListener('click', () => {
+      const input = root.querySelector(`#${btn.dataset.addrSearch}`);
+      openAddressSearch({
+        onSelect: (address) => {
+          if (!input) return;
+          input.value = address;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        },
+      });
+    });
+  });
+}
+
+/** 다음 우편번호 검색창을 시트 안에 띄운다. 스크립트가 없으면 직접 입력을 안내. */
+export function openAddressSearch({ onSelect } = {}) {
+  const body = `<div class="stack">
+    <div class="note-box tiny">도로명·지번·건물명으로 검색해 주소를 고르면 입력칸에 그대로 들어갑니다.</div>
+    <div id="postcodeLayer" class="postcode-layer"></div>
+    <div id="postcodeFallback" class="note-box" style="display:none">
+      주소 검색 서비스(다음 우편번호)를 불러오지 못했습니다.<br />
+      인터넷 연결을 확인해 다시 시도하거나, 이 창을 닫고 <strong>주소를 직접 입력</strong>해 주세요.
+    </div>
+  </div>`;
+  const sheet = openSheet({ title: '주소 검색', body, wide: true });
+  const layer = sheet.wrap.querySelector('#postcodeLayer');
+  const fallback = sheet.wrap.querySelector('#postcodeFallback');
+  let timer = null;
+  let tries = 0;
+
+  const mount = () => {
+    const daum = window.daum;
+    if (!daum || !daum.Postcode) return false;
+    try {
+      new daum.Postcode({
+        width: '100%',
+        height: '100%',
+        oncomplete: (data) => {
+          const base = data.roadAddress || data.jibunAddress || data.address || '';
+          const extra = data.buildingName ? ` (${data.buildingName})` : '';
+          closeSheet(true);
+          onSelect?.(`${base}${extra}`.trim(), data);
+        },
+      }).embed(layer);
+      return true;
+    } catch (err) {
+      console.warn('[address] 주소 검색 초기화 실패', err);
+      return false;
+    }
+  };
+
+  if (!mount()) {
+    // 스크립트가 늦게 도착할 수 있어 잠시 기다린다 (오프라인이면 직접 입력 안내)
+    timer = setInterval(() => {
+      if (!document.body.contains(layer)) { clearInterval(timer); return; }
+      tries += 1;
+      if (mount()) { clearInterval(timer); return; }
+      if (tries >= 12) {
+        clearInterval(timer);
+        layer.style.display = 'none';
+        fallback.style.display = '';
+      }
+    }, 300);
+  }
+  return sheet;
+}
+
 /* ---------- 클립보드 ---------- */
 export async function copyText(text) {
   try {

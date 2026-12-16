@@ -3,7 +3,7 @@ import {
   store, ROLE, addSite, updateSite, deleteSite, addSiteMember, updateSiteMember,
   removeSiteMember, findSite, joinSiteByCode, updateProfile,
 } from '../store.js';
-import { esc, icon, toast, openSheet, closeSheet, confirmDialog, fmtDate, won, copyText } from '../utils.js';
+import { esc, icon, toast, openSheet, closeSheet, confirmDialog, fmtDate, won, copyText, addressFieldHtml, wireAddressSearch } from '../utils.js';
 import { statusBadge, driverText } from '../ui.js';
 import { openRegisterSheet, openInvoiceDetail } from './invoices.js';
 
@@ -65,8 +65,7 @@ export function openSiteForm(site = null) {
     <div class="stack">
       <div class="field"><label for="siteName">현장명 <span class="muted">*</span></label>
         <input class="input" id="siteName" placeholder="예: 서울 강남 A동 신축현장" value="${esc(site?.name || '')}" /></div>
-      <div class="field"><label for="siteAddr">현장 주소</label>
-        <input class="input" id="siteAddr" placeholder="예: 서울특별시 강남구 테헤란로 152" value="${esc(site?.address || '')}" /></div>
+      ${addressFieldHtml({ id: 'siteAddr', label: '현장 주소', value: site?.address || '', hint: '도로명 주소를 검색해 넣으면 송장·사인 화면에 그대로 표시됩니다.' })}
       <div class="field"><label for="siteMemo">메모</label>
         <textarea class="textarea" id="siteMemo" rows="2" placeholder="예: 오전 9시 이후 하차, 3층 반입">${esc(site?.memo || '')}</textarea></div>
     </div>`;
@@ -75,6 +74,7 @@ export function openSiteForm(site = null) {
   foot.className = 'btn btn-primary btn-block';
   foot.textContent = site ? '현장 수정 저장' : '현장 개설하기';
   const sheet = openSheet({ title: site ? '현장 수정' : '현장 개설', body, footer: foot });
+  wireAddressSearch(sheet.wrap);
   foot.addEventListener('click', () => {
     const name = sheet.wrap.querySelector('#siteName').value.trim();
     if (!name) { toast('현장명을 입력해 주세요.', 'err'); return; }
@@ -138,7 +138,7 @@ function renderSiteDetail(ctx, id) {
         </div>
         <button class="btn btn-sm" type="button" id="copyCode">${icon('copy')}코드 복사</button>
       </div>
-      <div class="tiny muted" style="margin-top:6px">기사·도착지에게 이 코드를 알려주면 앱에서 같은 현장 송장을 함께 봅니다. 다른 기기 실시간 공유는 서버(Cloudflare) 연결 후 동작합니다.</div>
+      <div class="tiny muted" style="margin-top:6px">기사·도착지에게 이 코드를 알려주면 앱에서 같은 현장 송장을 함께 봅니다. 다른 기기에서도 코드로 바로 참여할 수 있습니다.</div>
     </div>
 
     <div class="section-title">멤버 <span class="count">출발지 · 운송기사 · 도착지</span></div>
@@ -278,7 +278,7 @@ export function openJoinSiteSheet({ onJoined } = {}) {
         </select>
       </div>
       <label class="checkline"><input type="checkbox" id="joinSetProfile" checked /> 이 이름·역할을 내 정보로 저장</label>
-      <div class="note-box tiny">다른 기기에서 만든 현장은 서버(Cloudflare Workers) 연결 후 참여할 수 있습니다. 지금은 이 기기에 있는 현장 코드만 인식됩니다.</div>
+      <div class="note-box tiny">현장 상세 화면 위쪽의 <code>SITE-XXXX</code> 코드를 넣으면 같은 현장의 송장을 이 기기에서도 함께 봅니다.</div>
     </div>`;
   const foot = document.createElement('button');
   foot.type = 'button';
@@ -286,19 +286,27 @@ export function openJoinSiteSheet({ onJoined } = {}) {
   foot.textContent = '현장 참여';
   const sheet = openSheet({ title: '현장 참여', body, footer: foot });
   const codeInput = sheet.wrap.querySelector('#joinCode');
-  foot.addEventListener('click', () => {
+  foot.addEventListener('click', async () => {
     const code = codeInput.value.trim().toUpperCase();
     if (!code) { toast('참여 코드를 입력해 주세요.', 'err'); codeInput.focus(); return; }
-    const res = joinSiteByCode(code);
-    if (!res.ok) {
-      toast('이 기기에서 찾을 수 없는 코드입니다. 서버 연결 후 다른 기기 현장도 참여할 수 있습니다.', 'err');
-      return;
-    }
     const name = sheet.wrap.querySelector('#joinName').value.trim();
     const role = sheet.wrap.querySelector('#joinRole').value;
-    if (sheet.wrap.querySelector('#joinSetProfile').checked) updateProfile({ name, role: role === 'driver' ? 'driver' : role === 'dest' ? 'dest' : role === 'origin' ? 'origin' : 'all' });
-    if (name && !res.site.members.some((m) => m.name === name && m.role === role)) {
-      addSiteMember(res.site.id, { role, name, phone: p.phone || '', email: p.email || '' });
+    if (sheet.wrap.querySelector('#joinSetProfile').checked) {
+      updateProfile({ name, role: role === 'driver' ? 'driver' : role === 'dest' ? 'dest' : role === 'origin' ? 'origin' : 'all' });
+    }
+    foot.disabled = true;
+    const old = foot.textContent;
+    foot.textContent = '확인 중…';
+    const res = await joinSiteByCode(code, { name, role, phone: p.phone || '', email: p.email || '' });
+    foot.disabled = false;
+    foot.textContent = old;
+    if (!res.ok) {
+      toast(res.reason === 'badcode'
+        ? '참여 코드를 입력해 주세요.'
+        : res.reason === 'error'
+          ? `서버에 연결하지 못했습니다. (${res.message || '네트워크 확인'})`
+          : '해당 코드의 현장을 찾을 수 없습니다. 코드를 다시 확인해 주세요.', 'err');
+      return;
     }
     closeSheet(true);
     toast(`"${res.site.name}" 현장에 참여했습니다.`, 'ok');

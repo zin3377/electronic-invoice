@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>전자송장 · 인수증 API</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Malgun Gothic", sans-serif; background: #0b1f3a; color: #eaf0f8; margin: 0; min-height: 100vh; display: grid; place-items: center; }
+    main { max-width: 520px; padding: 32px 24px; }
+    h1 { font-size: 20px; letter-spacing: -.02em; margin: 0 0 10px; }
+    p { font-size: 13.5px; line-height: 1.7; color: #b6c4d6; margin: 0 0 8px; }
+    code { background: rgba(255,255,255,.1); padding: 1px 6px; border-radius: 6px; font-size: 12.5px; }
+    a { color: #7fd1ff; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>전자송장 · 인수증 API</h1>
+    <p>Cloudflare Pages Functions + D1 로 동작하는 전자송장 앱의 백엔드입니다.</p>
+    <p>상태 확인: <a href="/api/health">/api/health</a></p>
+    <p>앱: <a href="https://zin3377.github.io/electronic-invoice/">https://zin3377.github.io/electronic-invoice/</a></p>
+    <p><code>GET/PUT /api/state</code> · <code>POST /api/sign/:id</code> · <code>GET /api/invoice/:id?code=</code> · <code>POST /api/sites/join</code> · <code>POST /api/media</code></p>
+  </main>
+</body>
+</html>

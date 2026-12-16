@@ -6,6 +6,7 @@ import {
 import { APP_VERSION, API_MODE } from '../config.js';
 import {
   esc, icon, toast, openSheet, closeSheet, confirmDialog, kb, downloadText, num,
+  addressFieldHtml, wireAddressSearch,
 } from '../utils.js';
 
 export async function renderSettings(ctx) {
@@ -13,6 +14,7 @@ export async function renderSettings(ctx) {
   const s = store.state;
   const usage = storageUsage();
   const pct = Math.min(100, Math.round((usage.bytes / usage.limit) * 100));
+  const isRemote = API_MODE === 'remote';
   root.innerHTML = `
     <div class="page-head">
       <div class="grow"><h1>설정</h1><p>발송자 기본값·기사·거래처·데이터 관리</p></div>
@@ -46,7 +48,12 @@ export async function renderSettings(ctx) {
             <div class="field"><label for="coManager">담당자</label><input class="input" id="coManager" value="${esc(s.company.manager || '')}" placeholder="이름" /></div>
             <div class="field"><label for="coPhone">연락처</label><input class="input" id="coPhone" type="tel" value="${esc(s.company.phone || '')}" placeholder="010-0000-0000" /></div>
           </div>
-          <div class="field"><label for="coAddr">주소</label><input class="input" id="coAddr" value="${esc(s.company.address || '')}" placeholder="기본 주소" /></div>
+          <div class="field"><label for="coAddr">주소</label>
+            <div class="addr-row">
+              <input class="input" id="coAddr" value="${esc(s.company.address || '')}" placeholder="기본 주소" />
+              <button class="btn btn-sm" type="button" data-addr-search="coAddr">${icon('search')}주소 검색</button>
+            </div>
+          </div>
           <button class="btn btn-primary" type="button" id="saveCompany">${icon('check')}회사 정보 저장</button>
           <div class="tiny muted">저장하면 새 송장의 발송처에 자동으로 들어갑니다.</div>
         </div>
@@ -85,9 +92,12 @@ export async function renderSettings(ctx) {
       </div>
 
       <div class="card card-pad">
-        <div class="section-title" style="margin-top:0">데이터 <span class="count">이 브라우저 저장</span></div>
-        <div class="small">사용량 <strong>${kb(usage.bytes)}</strong> <span class="muted">/ 약 ${kb(usage.limit)}</span></div>
-        <div class="storage-bar"><i style="width:${pct}%"></i></div>
+        <div class="section-title" style="margin-top:0">데이터 <span class="count">${isRemote ? '클라우드 서버 저장' : '이 브라우저 저장'}</span></div>
+        ${isRemote
+          ? `<div class="small">서버와 자동 동기화 <span class="muted">· 다른 기기에서도 같은 송장</span></div>
+             <div class="note-box tiny" style="margin-top:8px">사진·서명은 압축해 서버(Cloudflare D1)에 보관합니다. 인터넷이 끊겨도 화면은 마지막 상태로 열립니다.</div>`
+          : `<div class="small">사용량 <strong>${kb(usage.bytes)}</strong> <span class="muted">/ 약 ${kb(usage.limit)}</span></div>
+             <div class="storage-bar"><i style="width:${pct}%"></i></div>`}
         <div class="tiny muted" style="margin-top:6px">송장 ${s.invoices.length}건 · 현장 ${s.sites.length}곳 · 인수증 ${s.invoices.filter((i) => i.status === 'done').length}건 · 위치기록 ${s.events.length}건</div>
         <div class="row wrap" style="margin-top:12px">
           <button class="btn btn-sm" type="button" id="exportJson">${icon('download')}JSON 백업</button>
@@ -95,11 +105,11 @@ export async function renderSettings(ctx) {
           <button class="btn btn-sm btn-danger" type="button" id="resetAll">${icon('trash')}전체 초기화</button>
         </div>
         <input type="file" id="importFile" class="sr-only" accept="application/json,.json" />
-        <div class="tiny muted" style="margin-top:8px">사진은 압축해 저장합니다. 용량이 부족하면 오래된 인수증을 JSON으로 백업한 뒤 초기화하세요.</div>
-        <div class="tiny muted" style="margin-top:6px">앱 버전 v${APP_VERSION}</div>
+        <div class="tiny muted" style="margin-top:8px">사진은 압축해 저장합니다. 용량이 부족하면 오래된 인수증을 JSON으로 백업한 뒤 초기화하세요.</div>        <div class="tiny muted" style="margin-top:6px">앱 버전 v${APP_VERSION}</div>
       </div>
     </div>
   `;
+  wireAddressSearch(root);
 
   /* 내 정보 */
   root.querySelector('#saveProfile').addEventListener('click', () => {

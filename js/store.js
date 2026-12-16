@@ -26,6 +26,19 @@ let ready = false;
 let saveTimer = null;
 let dirty = false;
 
+/* 내 정보(이름·역할·참여 현장)는 기기마다 다르므로 이 기기에 따로 보관한다.
+   서버에 저장된 값은 다른 기기의 것이므로 화면에는 이 기기 값을 우선한다. */
+const PROFILE_KEY = 'electronic-invoice.profile.v1';
+function readLocalProfile() {
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (err) { return null; }
+}
+function saveLocalProfile() {
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(state.profile || {})); } catch (err) { /* noop */ }
+}
+
 export const store = {
   get ready() { return ready; },
   get adapter() { return adapter; },
@@ -47,10 +60,26 @@ export async function initStore() {
     console.warn('[store] 원격 저장소 연결 실패, 로컬로 계속합니다', err);
     loaded = null;
   }
-  state = normalize(loaded) || seedState();
+  const restored = normalize(loaded);
+  state = restored || (adapter.isRemote ? emptyState() : seedState());
+  if (adapter.isRemote) {
+    const localProfile = readLocalProfile();
+    if (localProfile) state.profile = { ...state.profile, ...localProfile };
+  }
   ready = true;
-  await persistNow();
+  // 서버에 아무것도 없을 때만 첫 저장 (새 기기에서 빈 상태를 덮어쓰지 않도록)
+  if (!restored || !adapter.isRemote) await persistNow();
   return state;
+}
+
+function emptyState() {
+  return {
+    version: 1,
+    company: { name: '', manager: '', phone: '', address: '' },
+    profile: { name: '', phone: '', email: '', role: 'all', joinedSites: [] },
+    invoices: [], sites: [], drivers: [], clients: [], events: [], tombstones: [],
+    meta: { demo: false, createdAt: new Date().toISOString() },
+  };
 }
 
 function normalize(raw) {
@@ -69,6 +98,7 @@ function normalize(raw) {
     drivers: Array.isArray(raw.drivers) ? raw.drivers : [],
     clients: Array.isArray(raw.clients) ? raw.clients : [],
     events: Array.isArray(raw.events) ? raw.events : [],
+    tombstones: Array.isArray(raw.tombstones) ? raw.tombstones : [],
     meta: { demo: !!raw.meta?.demo, createdAt: raw.meta?.createdAt || new Date().toISOString() },
   };
 }
@@ -171,8 +201,19 @@ function seedState() {
       { id: 'ev_demo_1', invoiceId: 'inv_demo_003', invoiceNo: 'SJ-003', type: 'start', at: iso(9, 5, -1), label: '서울특별시 강남구 역삼동', lat: 37.500, lng: 127.036, accuracy: 45 },
       { id: 'ev_demo_2', invoiceId: 'inv_demo_003', invoiceNo: 'SJ-003', type: 'arrive', at: iso(10, 55, -1), label: '서울특별시 송파구 문정동', lat: 37.485, lng: 127.122, accuracy: 38 },
     ],
+    tombstones: [],
     meta: { demo: true, createdAt: new Date().toISOString() },
   };
+}
+
+/* 삭제 표시 — 여러 기기 상태를 서버에서 병합할 때 지운 항목이 되살아나지 않게 한다 */
+function markDeleted(kind, ids) {
+  const at = new Date().toISOString();
+  state.tombstones = Array.isArray(state.tombstones) ? state.tombstones : [];
+  ids.filter(Boolean).forEach((id) => {
+    state.tombstones = state.tombstones.filter((t) => !(t.kind === kind && t.id === id));
+    state.tombstones.push({ kind, id, at });
+  });
 }
 
 /* ---------------- 저장 ---------------- */
@@ -213,6 +254,10 @@ async function adoptExternalState() {
     /* 비교 실패 시 그대로 반영 */
   }
   state = next;
+  if (adapter.isRemote) {
+    const localProfile = readLocalProfile();
+    if (localProfile) state.profile = { ...state.profile, ...localProfile };
+  }
   store.notify();
 }
 
@@ -268,15 +313,61 @@ export function findSiteByCode(code) {
 }
 export function updateProfile(patch) {
   state.profile = { ...state.profile, ...patch };
+  if (adapter.isRemote) saveLocalProfile();
   commit();
   return state.profile;
 }
-export function joinSiteByCode(code) {
-  const site = findSiteByCode(code);
+
+/** 현장 참여 — 서버 모드에서는 서버에 코드를 확인하고 현장·송장을 받아온다 */
+export async function joinSiteByCode(code, member = null) {
+  const key = String(code || '').trim().toUpperCase();
+  if (!key) return { ok: false, reason: 'badcode' };
+
+  const addMember = (site) => {
+    if (!member || !member.name) return;
+    const role = member.role || 'dest';
+    site.members = Array.isArray(site.members) ? site.members : [];
+    if (site.members.some((m) => m.name === member.name && (m.role || 'dest') === role)) return;
+    site.members.push({
+      id: uid('mem'), role, name: member.name,
+      phone: member.phone || '', email: member.email || '', vehicle: member.vehicle || '',
+    });
+    site.updatedAt = new Date().toISOString();
+  };
+  const markJoined = (site) => {
+    const joined = new Set(state.profile.joinedSites || []);
+    joined.add(site.id);
+    state.profile.joinedSites = Array.from(joined);
+  };
+
+  if (adapter.isRemote) {
+    let res;
+    try {
+      res = await adapter.joinSite(key, member);
+    } catch (err) {
+      if (err.code === 'site_not_found' || err.status === 404) return { ok: false, reason: 'notfound' };
+      return { ok: false, reason: 'error', message: err.message };
+    }
+    if (!res || !res.site) return { ok: false, reason: 'notfound' };
+    // 서버 현장 + 그 현장 송장을 이 기기 상태에 합치기
+    const existing = findSite(res.site.id);
+    if (existing) Object.assign(existing, res.site);
+    else state.sites.unshift(res.site);
+    res.invoices.forEach((inv) => {
+      const cur = findInvoice(inv.id);
+      if (cur) Object.assign(cur, inv, { updatedAt: inv.updatedAt || cur.updatedAt });
+      else state.invoices.unshift(inv);
+    });
+    markJoined(res.site);
+    if (adapter.isRemote) saveLocalProfile();
+    commit();
+    return { ok: true, site: findSite(res.site.id) || res.site, remote: true };
+  }
+
+  const site = findSiteByCode(key);
   if (!site) return { ok: false, reason: 'notfound' };
-  const joined = new Set(state.profile.joinedSites || []);
-  joined.add(site.id);
-  state.profile.joinedSites = Array.from(joined);
+  addMember(site);
+  markJoined(site);
   commit();
   return { ok: true, site };
 }
@@ -357,8 +448,11 @@ export function setInvoiceStatus(id, status) {
 }
 
 export function deleteInvoice(id) {
+  const eventIds = state.events.filter((ev) => ev.invoiceId === id).map((ev) => ev.id);
   state.invoices = state.invoices.filter((inv) => inv.id !== id);
   state.events = state.events.filter((ev) => ev.invoiceId !== id);
+  markDeleted('invoice', [id]);
+  markDeleted('event', eventIds);
   commit();
 }
 
@@ -382,20 +476,22 @@ export function signInvoice(id, { code, signature, signerName, memo }) {
 
 /* 현장 */
 export function addSite({ name, address, memo }) {
+  const now = new Date().toISOString();
   const site = {
     id: uid('site'), code: newSiteCode(), name: name.trim(), address: (address || '').trim(), memo: (memo || '').trim(),
-    members: [], createdAt: new Date().toISOString(),
+    members: [], createdAt: now, updatedAt: now,
   };
   state.sites.unshift(site);
   if (!Array.isArray(state.profile.joinedSites)) state.profile.joinedSites = [];
   state.profile.joinedSites.push(site.id);
+  if (adapter.isRemote) saveLocalProfile();
   commit();
   return site;
 }
 export function updateSite(id, patch) {
   const site = findSite(id);
   if (!site) return null;
-  Object.assign(site, patch);
+  Object.assign(site, patch, { updatedAt: new Date().toISOString() });
   state.invoices.forEach((inv) => {
     if (inv.siteId === id) {
       if (patch.name) inv.siteName = patch.name;
@@ -407,7 +503,10 @@ export function updateSite(id, patch) {
 }
 export function deleteSite(id) {
   state.sites = state.sites.filter((s) => s.id !== id);
-  state.invoices.forEach((inv) => { if (inv.siteId === id) { inv.siteId = ''; } });
+  state.invoices.forEach((inv) => {
+    if (inv.siteId === id) { inv.siteId = ''; inv.updatedAt = new Date().toISOString(); }
+  });
+  markDeleted('site', [id]);
   commit();
 }
 export function addSiteMember(siteId, member) {
@@ -415,6 +514,7 @@ export function addSiteMember(siteId, member) {
   if (!site) return null;
   const m = { id: uid('mem'), role: member.role || 'driver', name: member.name || '', phone: member.phone || '', vehicle: member.vehicle || '', email: member.email || '', company: member.company || '' };
   site.members.push(m);
+  site.updatedAt = new Date().toISOString();
   commit();
   return m;
 }
@@ -424,6 +524,7 @@ export function updateSiteMember(siteId, memberId, patch) {
   const m = site.members.find((x) => x.id === memberId);
   if (!m) return null;
   Object.assign(m, patch);
+  site.updatedAt = new Date().toISOString();
   commit();
   return m;
 }
@@ -431,6 +532,7 @@ export function removeSiteMember(siteId, memberId) {
   const site = findSite(siteId);
   if (!site) return;
   site.members = site.members.filter((m) => m.id !== memberId);
+  site.updatedAt = new Date().toISOString();
   commit();
 }
 
@@ -450,6 +552,7 @@ export function updateDriver(id, patch) {
 }
 export function deleteDriver(id) {
   state.drivers = state.drivers.filter((d) => d.id !== id);
+  markDeleted('driver', [id]);
   commit();
 }
 export function addClient({ name, phone, email }) {
@@ -467,6 +570,7 @@ export function updateClient(id, patch) {
 }
 export function deleteClient(id) {
   state.clients = state.clients.filter((c) => c.id !== id);
+  markDeleted('client', [id]);
   commit();
 }
 
@@ -495,6 +599,7 @@ export function addEvent({ invoiceId, type, label, lat, lng, accuracy, at }) {
 }
 export function deleteEvent(id) {
   state.events = state.events.filter((e) => e.id !== id);
+  markDeleted('event', [id]);
   commit();
 }
 
@@ -513,12 +618,19 @@ export async function importStateJSON(text) {
 }
 export async function resetAll({ keepCompany = false } = {}) {
   const company = keepCompany ? state.company : { name: '', manager: '', phone: '', address: '' };
+  markDeleted('invoice', state.invoices.map((i) => i.id));
+  markDeleted('site', state.sites.map((s) => s.id));
+  markDeleted('event', state.events.map((e) => e.id));
+  markDeleted('driver', state.drivers.map((d) => d.id));
+  markDeleted('client', state.clients.map((c) => c.id));
+  const tombstones = state.tombstones || [];
   state = {
     version: 1, company,
     profile: { name: '', phone: '', email: '', role: 'all', joinedSites: [] },
-    invoices: [], sites: [], drivers: [], clients: [], events: [],
+    invoices: [], sites: [], drivers: [], clients: [], events: [], tombstones,
     meta: { demo: false, createdAt: new Date().toISOString() },
   };
+  try { localStorage.removeItem(PROFILE_KEY); } catch (err) { /* noop */ }
   await persistNow();
   store.notify();
 }
